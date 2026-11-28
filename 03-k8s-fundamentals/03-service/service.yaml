@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+  labels:
+    app: backend-api
+spec:
+  # Loại Service: ClusterIP (chỉ truy cập được từ bên trong cluster)
+  type: ClusterIP
+  
+  # Cầu nối thần kỳ: Chọn tất cả các Pod nào có nhãn (label) này để nhận traffic
+  selector:
+    app: backend-api
+    
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80         # Cổng của Service (các service khác sẽ gọi tới http://backend-service:80)
+      targetPort: 80   # Cổng thực tế bên trong container của Pod

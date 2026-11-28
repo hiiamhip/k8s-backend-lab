@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-api-deployment
+  labels:
+    app: backend-api
+spec:
+  # Số lượng bản sao Pod bạn muốn luôn luôn chạy
+  replicas: 3
+  
+  # Chiến lược cập nhật phiên bản mới (Zero Downtime)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1        # Trong lúc update, được phép bật thêm tối đa 1 Pod mới vượt quá số replicas
+      maxUnavailable: 0  # Trong lúc update, KHÔNG ĐƯỢC PHÉP thiếu bất kỳ Pod nào (đảm bảo 100% capacity)
+
+  # Selector: Deployment dùng nhãn này để tìm và quản lý các Pod thuộc về nó
+  selector:
+    matchLabels:
+      app: backend-api
+      
+  # Template: Khuôn mẫu để dập ra từng Pod con
+  template:
+    metadata:
+      labels:
+        app: backend-api
+        tier: backend
+    spec:
+      containers:
+        - name: backend-api
+          image: nginxdemos/hello:plain-text
+          ports:
+            - containerPort: 80
+              name: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi

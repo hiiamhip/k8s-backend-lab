@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-production-ready
+  labels:
+    app: backend-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: backend-api
+  template:
+    metadata:
+      labels:
+        app: backend-api
+    spec:
+      containers:
+        - name: backend-api
+          image: nginxdemos/hello:plain-text
+          ports:
+            - containerPort: 80
+              name: http
+          
+          # ====================================================
+          # 1. CẤU HÌNH TÀI NGUYÊN (RESOURCE REQUESTS & LIMITS)
+          # ====================================================
+          resources:
+            requests:
+              # K8s Scheduler dựa vào con số này để tìm Node còn đủ chỗ
+              cpu: "100m"      # 100 milliCPU = 0.1 CPU core
+              memory: "128Mi"  # 128 Megabytes RAM
+            limits:
+              # Giới hạn tối đa mà container được phép sử dụng
+              cpu: "500m"      # Nếu vượt quá, CPU sẽ bị throttling (chậm lại)
+              memory: "256Mi"  # Nếu vượt quá, K8s sẽ KILL container ngay lập tức (OOMKilled - Exit code 137)
+
+          # ====================================================
+          # 2. KIỂM TRA SỨC KHOẺ (PROBES)
+          # ====================================================
+          
+          # LIVENESS PROBE: Kiểm tra container còn sống hay bị deadlock
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5  # Chờ 5s sau khi container bật mới bắt đầu kiểm tra
+            periodSeconds: 10       # Cứ 10s kiểm tra 1 lần
+            timeoutSeconds: 2        # Request timeout sau 2s
+            failureThreshold: 3     # Nếu 3 lần liên tiếp thất bại -> Restart container!
+
+          # READINESS PROBE: Kiểm tra ứng dụng đã sẵn sàng nhận traffic người dùng chưa
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2     # Nếu thất bại -> Tạm thời gỡ IP khỏi Service Load Balancer

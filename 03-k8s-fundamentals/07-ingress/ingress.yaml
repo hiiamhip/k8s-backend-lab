@@ -1,0 +1,28 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: main-ingress
+  annotations:
+    # Báo cho K8s biết dùng Ingress Controller nào xử lý (ví dụ: NGINX Ingress)
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  rules:
+    - host: myapp.local # Tên miền ảo để test trên máy của bạn
+      http:
+        paths:
+          # Định tuyến đường dẫn /api vào Backend Service
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: backend-service
+                port:
+                  number: 80
+          # Định tuyến trang chủ / vào Frontend (hoặc Service khác)
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: backend-service
+                port:
+                  number: 80

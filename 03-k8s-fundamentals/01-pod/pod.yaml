@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: backend-api-pod
+  labels:
+    app: backend-api
+    tier: backend
+    env: development
+spec:
+  containers:
+    - name: api-container
+      # Dùng image demo dựng sẵn công khai trên Docker Hub để bạn có thể chạy được ngay lập tức
+      image: hashicorp/http-echo:0.2.3
+      args:
+        - "-text=Xin chào! Đây là Pod Backend đầu tiên của bạn chạy trên Kubernetes."
+        - "-listen=:3000"
+      ports:
+        - containerPort: 3000
+          name: http
+      resources:
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+        limits:
+          memory: "128Mi"
+          cpu: "100m"
