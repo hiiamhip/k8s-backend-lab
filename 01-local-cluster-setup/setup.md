@@ -11,25 +11,36 @@ Tài liệu này hướng dẫn thiết lập một cụm Kubernetes cục bộ 
 * **Tốc độ phản hồi (Feedback Loop)**: Kiểm thử file cấu hình YAML trực tiếp trên Cloud thường mất nhiều phút do độ trễ mạng, xác thực IAM và quá trình cấp phát tài nguyên chậm chạp.
 * **Rủi ro vận hành (Blast Radius)**: Thử nghiệm các thao tác phá hủy (như xóa Pod, ngắt Service, stress test CPU/RAM) trên môi trường Staging dùng chung có thể ảnh hưởng đến công việc của các thành viên khác trong nhóm.
 
-👉 **Mục tiêu**: Xây dựng một môi trường Kubernetes mini ngay trên máy Mac cá nhân, khởi chạy nhanh trong 1 phút, miễn phí 100%, sẵn sàng xóa đi dựng lại bất kỳ lúc nào.
+**Mục tiêu**: Xây dựng một môi trường Kubernetes mini ngay trên máy Mac cá nhân, khởi chạy nhanh trong 1 phút, miễn phí 100%, sẵn sàng xóa đi dựng lại bất kỳ lúc nào.
 
 ---
 
-## 2. Các Lựa Chọn Khởi Tạo Cụm Kubernetes Trên macOS
+## 2. Các Lựa Chọn Khởi Tạo Cụm Kubernetes Trên Docker Desktop
 
-Máy tính của bạn đã có sẵn **Docker** (`/usr/local/bin/docker`). Bạn có thể chọn 1 trong 2 giải pháp sau:
+Trên các phiên bản Docker Desktop mới, khi vào **Settings > Kubernetes** (hoặc màn hình **Create Kubernetes Cluster**), Docker Desktop cung cấp trực tiếp 2 tùy chọn khởi tạo cụm:
 
-### Lựa chọn 1: Kích hoạt Kubernetes tích hợp sẵn trong Docker Desktop (Khuyên dùng)
-Đây là phương án thuận tiện nhất vì không cần cài đặt thêm công cụ dòng lệnh phụ trợ:
-1. Mở ứng dụng **Docker Desktop**.
-2. Nhấn vào biểu tượng **Settings (Bánh răng)** ở góc trên bên phải.
-3. Chọn mục **Kubernetes** ở thanh menu bên trái.
-4. Tích chọn ô **Enable Kubernetes**.
-5. Nhấn nút **Apply & restart** và xác nhận cài đặt.
-6. Đợi 1-2 phút cho đến khi góc dưới bên trái của Docker Desktop chuyển sang màu xanh lá cây (**Kubernetes is running**).
+| Tiêu chí | `kind` (Multi-Node Cluster) | `Kubeadm` (Single-Node Cluster) |
+| :--- | :--- | :--- |
+| **Cấu trúc Node** | Cho phép kéo thanh trượt từ **1 đến 10 Nodes** (1 Control Plane + các Worker Nodes). | Cố định **01 Node duy nhất** (`docker-desktop`) đóng vai trò cả Control Plane lẫn Worker. |
+| **Giá trị học tập Kiến trúc** | **Cao**: Quan sát được `kube-scheduler` phân bổ các Pod sang nhiều máy khác nhau trên Lens. | **Cơ bản**: Mọi Pod đều chạy chung trên 1 máy duy nhất. |
+| **Tài nguyên tiêu thụ** | Cao hơn (mỗi Node chạy một container hệ thống riêng). Chọn **3 Nodes** phù hợp cho máy Mac RAM >= 16GB. | Nhẹ nhất, tiêu thụ ít RAM và CPU nhất (phù hợp máy Mac RAM 8GB). |
+| **Mạng & Port Forwarding** | Cần bật tính năng `containerd image store` trong Docker Desktop. | Tích hợp trực tiếp mạng `localhost` cho LoadBalancer/NodePort/Ingress ổn định. |
 
-### Lựa chọn 2: Sử dụng `kind` (Kubernetes in Docker)
-Nếu muốn mô phỏng cụm đa máy chủ (Multi-node Cluster) giống hệt môi trường Production thực tế:
+### Lựa chọn 1: Dùng `kind` tích hợp trong Docker Desktop (Khuyên dùng nếu RAM >= 16GB)
+1. Chọn mục **kind**.
+2. Nếu Docker Desktop báo `Requires the containerd image store`, nhấn vào đường dẫn màu xanh đó (hoặc vào **Settings > General** và tích chọn **Use containerd for pulling and storing images**), sau đó Apply & Restart.
+3. Kéo thanh trượt **Node(s)** lên mức **3** (gồm 1 Control Plane và 2 Worker Nodes) để quan sát cơ chế điều phối đa máy chủ trên Lens.
+4. Giữ nguyên tùy chọn **Kubernetes version** mặc định mới nhất.
+5. Ở mục **Advanced settings**: **Không tích** ô `Show system containers (advanced)` để tránh làm rối danh sách container thông thường khi chạy lệnh `docker ps`.
+6. Nhấn **Create** và đợi cụm khởi chạy hoàn tất.
+
+### Lựa chọn 2: Dùng `Kubeadm` tích hợp trong Docker Desktop (Khuyên dùng nếu muốn gọn nhẹ)
+1. Chọn mục **Kubeadm**.
+2. Bỏ chọn `Show system containers (advanced)`.
+3. Nhấn **Create** (hoặc **Apply & restart**). Đợi biểu tượng Kubernetes ở góc dưới bên trái Docker Desktop chuyển sang màu xanh lá cây.
+
+### Lựa chọn 3: Cài đặt `kind` độc lập qua Homebrew (Dùng dòng lệnh thuần)
+Nếu muốn tạo và quản lý cụm hoàn toàn bằng CLI không qua giao diện Docker Desktop:
 ```bash
 # 1. Cài đặt kind qua Homebrew
 brew install kind
