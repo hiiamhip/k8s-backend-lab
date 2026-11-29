@@ -1,172 +1,209 @@
-# Module 01: Pod - Đơn Vị Tính Toán Nguyên Tử Của Kubernetes
+# Module 01: Pod - Đưa Ứng Dụng Đầu Tiên Lên Cụm Kubernetes
 
-Tài liệu này cung cấp kiến thức nền tảng về đối tượng Pod, phân tích sự khác biệt bản chất giữa Docker Container và Kubernetes Pod, kết hợp quan sát trực quan trên giao diện **Lens**.
+Tài liệu này đi từ bài toán cụ thể của một lập trình viên Backend: bạn đã có sẵn một Docker image và một cụm Kubernetes 3 máy chủ, làm thế nào để đưa ứng dụng lên chạy, giải thích từng dòng cấu hình trong `pod.yaml`, và quan sát trực quan trên **Lens**.
 
 ---
 
-## 1. Ngữ Cảnh & Vấn Đề Doanh Nghiệp (Business Case & Pain Points)
+## 1. Ngữ Cảnh & Bài Toán Cụ Thể (Business Context)
 
-### 1.1. Giới hạn của mô hình "Mỗi Container là một Ứng dụng"
-Trong thế giới Docker truyền thống, nguyên tắc tiêu chuẩn là: "Một container chỉ chạy một tiến trình (Single Process per Container)". Tuy nhiên, trong môi trường sản xuất thực tế của doanh nghiệp, một dịch vụ backend hiếm khi hoạt động đơn độc:
+Giả sử bạn vừa đóng gói xong một dịch vụ HTTP Backend nhỏ (dùng image mẫu `hashicorp/http-echo:0.2.3`, lắng nghe tại cổng `3000`).
+
+Hiện tại bạn đang có trong tay cụm Kubernetes `docker-desktop` gồm **3 máy chủ**:
+* `desktop-control-plane` (Bộ não điều khiển)
+* `desktop-worker` (Máy thực thi số 1)
+* `desktop-worker2` (Máy thực thi số 2)
+
+### Vấn đề đặt ra:
+Nếu làm theo thói quen cũ, bạn phải mở máy chủ lên và gõ `docker run -p 3000:3000 ...`. Nhưng trong Kubernetes:
+1. Bạn **không tự chọn tay** là ứng dụng sẽ chạy trên `desktop-worker` hay `desktop-worker2`.
+2. Kubernetes **không chạy trực tiếp một Docker container trần trụi**. Mọi container muốn chạy trong cụm đều phải được đặt bên trong một đơn vị vỏ bọc chuẩn tên là **Pod**.
 
 ```text
-BÀI TOÁN THỰC TẾ: HỆ THỐNG BACKEND ENTERPRISE
-1. Container chính: Chạy mã nguồn Backend API (Node.js, Java, Go, Python).
-2. Nhu cầu phụ trợ cấp thiết:
-   - Thu thập log: Cần một tiến trình (như FluentBit) đọc file log và đẩy về Elasticsearch/Datadog.
-   - Bảo mật mạng: Cần một reverse proxy (như Envoy) để mã hóa mTLS giữa các microservices.
-   - Đồng bộ cấu hình: Cần một tiến trình nền kéo chứng chỉ SSL hoặc config mới từ Vault/Git.
+MÔ HÌNH CƠ BẢN NHẤT CỦA POD (1 Pod chứa 1 Container):
 
-BẾ TẮC VỚI DOCKER ĐƠN LẺ:
-- Nếu nhồi nhét cả 3 tiến trình vào cùng 1 Dockerfile: Vi phạm nguyên tắc container, khó debug,
-  nếu tiến trình thu thập log bị crash thì container chính cũng bị ảnh hưởng.
-- Nếu tách thành các container Docker riêng rẽ trên cùng 1 máy:
-  Giao tiếp qua mạng nội bộ phức tạp, không đảm bảo các container này luôn nằm trên cùng một máy chủ,
-  khó chia sẻ ổ cứng chung với tốc độ cao.
++-------------------------------------------------------------+
+| POD: backend-api-pod                                        |
+| (Vỏ bọc quản lý bởi K8s: Cấp IP riêng, xếp chỗ lên Node)    |
+|                                                             |
+|   +-----------------------------------------------------+   |
+|   | CONTAINER: api-container                            |   |
+|   | Image: hashicorp/http-echo:0.2.3                    |   |
+|   | Port: 3000                                          |   |
+|   +-----------------------------------------------------+   |
++-------------------------------------------------------------+
 ```
 
-### 1.2. Giải pháp Kubernetes: Sự ra đời của Pod
-Kubernetes không quản lý trực tiếp từng Docker Container riêng lẻ. Thay vào đó, nó đóng gói các container có mối quan hệ phụ thuộc mật thiết thành một đơn vị duy nhất gọi là **Pod**.
+### Tại sao Kubernetes lại đặt tên vỏ bọc này là "Pod" mà không gọi luôn là "Container"?
+Hãy hình dung:
+* Trong 90% trường hợp cơ bản (như bài học này), **1 Pod chỉ chứa đúng 1 Container** (chính là ứng dụng Backend của bạn).
+* Trong 10% trường hợp đặc biệt sau này: giả sử ứng dụng Backend của bạn cần một tiến trình phụ đi kèm sát sườn (ví dụ: một container nhỏ chuyên đọc file cấu hình mới về cho Backend). Khi đó, Kubernetes cho phép bạn đặt cả **2 container** vào chung **1 cái Pod**. Nhờ nằm chung vỏ bọc Pod, hai container này:
+  1. Luôn được đặt trên **cùng một máy chủ (Node)** (không bao giờ bị xé lẻ sang 2 máy khác nhau).
+  2. Gọi nhau trực tiếp qua **`localhost:PORT`** (vì dùng chung 1 địa chỉ IP của Pod).
+  3. Dùng chung thư mục ổ đĩa lưu trữ.
+
+*(Ghi chú: Tạm thời ở bước này, bạn chỉ cần nắm chắc trường hợp phổ biến nhất: **Pod là đơn vị vỏ bọc nhỏ nhất chứa 1 Container ứng dụng của bạn**).*
 
 ---
 
-## 2. Lý Thuyết Cốt Lõi: Cơ Chế Hoạt Động Của Pod
+## 2. Đọc Hiểu Từng Dòng Mã Nguồn `pod.yaml`
 
-### 2.1. Cấu tạo bên trong một Pod
-Một Pod là một nhóm gồm **một hoặc nhiều container** cùng chia sẻ:
-1. **Network Namespace chung (Chung địa chỉ IP và dải cổng Port)**: Các container trong cùng một Pod có thể gọi nhau thông qua `localhost:PORT` với độ trễ gần bằng 0.
-2. **Storage Volumes chung**: Một container ghi dữ liệu vào thư mục dùng chung, container khác có thể đọc ngay lập tức.
-3. **Cùng được đặt trên MỘT máy chủ vật lý (Node)**: Kubernetes đảm bảo không bao giờ phân tán các container của cùng một Pod sang hai máy chủ khác nhau.
+Thay vì gõ lệnh `docker run ...` dài dòng, trong Kubernetes bạn khai báo "tôi muốn tạo cái gì" bằng một file YAML. Hãy xem toàn bộ nội dung file [pod.yaml](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/01-pod/pod.yaml):
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: backend-api-pod
+  labels:
+    app: backend-api
+    tier: backend
+    env: development
+spec:
+  containers:
+    - name: api-container
+      image: hashicorp/http-echo:0.2.3
+      args:
+        - "-text=Xin chào! Đây là Pod Backend đầu tiên của bạn chạy trên Kubernetes."
+        - "-listen=:3000"
+      ports:
+        - containerPort: 3000
+          name: http
+      resources:
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+        limits:
+          memory: "128Mi"
+          cpu: "100m"
+```
+
+### Giải thích chi tiết 4 phần cấu trúc bắt buộc của mọi file K8s YAML:
+
+1. **`apiVersion: v1` và `kind: Pod`**:
+   * Báo cho Kubernetes biết bạn muốn sử dụng API phiên bản nào (`v1`) và muốn tạo loại đối tượng gì (`Pod`).
+2. **`metadata` (Thông tin định danh)**:
+   * `name: backend-api-pod`: Tên duy nhất của Pod trong Namespace hiện tại (tương đương tên container khi bạn chạy `docker run --name`).
+   * `labels`: Các nhãn dán (`app: backend-api`, `tier: backend`, `env: development`). Nhãn giống như thẻ tag phân loại để sau này các thành phần khác (như Service hoặc Deployment) tìm thấy Pod này mà nhóm lại.
+3. **`spec` (Đặc tả chi tiết - Trạng thái mong muốn)**:
+   * `containers`: Danh sách các container chạy bên trong Pod này (dấu `-` thể hiện đây là một mảng).
+   * `name: api-container`: Tên của container bên trong Pod.
+   * `image: hashicorp/http-echo:0.2.3`: Tên Docker image lấy từ Docker Hub.
+   * `args`: Tham số truyền vào lúc container khởi động (bảo app echo dòng chữ chào mừng và mở cổng `3000`).
+   * `ports`: Khai báo ứng dụng bên trong container đang lắng nghe ở cổng `3000`.
+4. **`resources` (Giới hạn phần cứng cho Container)**:
+   * `requests` (`64Mi` RAM, `50m` CPU): Cam kết tối thiểu. Bộ lập lịch (`kube-scheduler`) nhìn vào con số này để tìm xem giữa `desktop-worker` và `desktop-worker2`, máy nào còn đủ chỗ trống thì mới đặt Pod vào. *(Chú thích: `1000m` = 1 CPU core, vậy `50m` = 5% của 1 CPU core).*
+   * `limits` (`128Mi` RAM, `100m` CPU): Mức trần tối đa. Ngăn không cho container này ngốn hết RAM/CPU của máy chủ nếu chẳng may code bị lỗi.
+
+---
+
+## 3. Luồng Hoạt Động Khi Bạn Gõ Lệnh Tạo Pod
+
+Khi bạn gửi file `pod.yaml` lên cụm bằng terminal, chuỗi sự kiện diễn ra theo đúng thứ tự sau:
 
 ```text
-+---------------------------------------------------------------------------------+
-| POD: backend-api-pod (Địa chỉ IP riêng: 10.244.0.15)                           |
-|                                                                                 |
-|   +-------------------------------------------------------------------------+   |
-|   | Pause Container (Quản trị chung Network Namespace & IP của Pod)          |   |
-|   +-------------------------------------------------------------------------+   |
-|         │                                                 │                     |
-|         ▼ (localhost:3000)                                ▼ (localhost)         |
-|   +---------------------------+             +---------------------------+       |
-|   | Container Chính           |             | Sidecar Container         |       |
-|   | (Node.js API Server)      |             | (Log Shipper / Envoy)     |       |
-|   +---------------------------+             +---------------------------+       |
-|         │                                                 │                     |
-|         └────────────────────────┬────────────────────────┘                     |
-|                                  ▼                                              |
-|            +-------------------------------------------+                        |
-|            | Shared EmptyDir Volume (/var/log/app)     |                        |
-|            +-------------------------------------------+                        |
-+---------------------------------------------------------------------------------+
+1. TERMINAL (Bạn)
+   Gõ lệnh: kubectl apply -f pod.yaml
+       │
+       ▼
+2. DESKTOP-CONTROL-PLANE (Bộ não)
+   - kube-apiserver nhận file YAML và lưu thông tin Pod vào etcd.
+   - kube-scheduler kiểm tra: "Pod cần tối thiểu 64Mi RAM và 50m CPU".
+   - kube-scheduler chọn 1 trong 2 máy Worker còn dư tài nguyên (ví dụ: desktop-worker).
+       │
+       ▼
+3. DESKTOP-WORKER (Máy thực thi được chọn)
+   - Kubelet trên máy desktop-worker nhận lệnh tạo Pod.
+   - Tải image "hashicorp/http-echo:0.2.3" về máy và bật container chạy cổng 3000.
+   - Báo cáo lại về Control Plane: Trạng thái Pod = Running!
 ```
-
-### 2.2. Bảng so sánh giữa Container và Pod
-
-| Tiêu chí | Docker Container | Kubernetes Pod |
-| :--- | :--- | :--- |
-| **Bản chất** | Một tiến trình bị cô lập (cgroups + namespaces) trên OS. | Nhóm các container chia sẻ chung mạng và ổ đĩa. |
-| **Giao tiếp nội bộ** | Phải cấu hình Docker Bridge Network và expose port. | Giao tiếp trực tiếp qua `localhost:PORT`. |
-| **Địa chỉ IP** | Mỗi container có một IP nội bộ riêng của bridge. | Cả Pod chia sẻ đúng 01 địa chỉ IP duy nhất. |
-| **Vòng đời** | Tồn tại cho đến khi tiến trình dừng hoặc bị xoá. | Mang tính tạm thời (Ephemeral), dễ dàng bị thay thế. |
 
 ---
 
-## 3. Hướng Dẫn Quan Sát Trực Quan Trên Lens IDE
+## 4. Hướng Dẫn Thực Hành Từng Bước & Đối Chiếu Trên Lens
 
-Trên giao diện **Lens**, Pod được thể hiện đầy đủ thông số hoạt động:
+Hãy mở terminal, di chuyển vào đúng thư mục bài học và chạy lần lượt từng bước. **Chạy xong mỗi bước, hãy nhìn sang cửa sổ Lens để thấy kết quả trực quan.**
 
-```text
-LENS MENU > WORKLOADS > PODS
-+-----------------------------------------------------------------------------------------+
-| Name                Namespace   Ready   Status    Restarts   Age   IP           Node    |
-| backend-api-pod     default     1/1     Running   0          2m    10.244.0.5   docker..|
-+-----------------------------------------------------------------------------------------+
-```
+### Bước 1: Chuẩn bị màn hình Lens trước khi chạy lệnh
+* Trên **Lens**, vào mục **`Workloads > Pods`**.
+* Ở ô lọc **Namespace** phía trên bảng, chuyển từ `All namespaces` về lại **`default`**.
+* Hiện tại bảng sẽ **trống trơn** (vì bạn chưa tạo Pod nào của riêng mình; 13 Pod bạn thấy lúc nãy nằm ở namespace hệ thống `kube-system`).
 
-### Các thao tác trực quan chính trên Lens:
-1. **Kiểm tra trạng thái màu sắc**:
-   * Chấm tròn màu **Xanh lá cây**: Pod đang `Running` và các container bên trong đã vượt qua vòng kiểm tra.
-   * Chấm tròn màu **Vàng / Cam**: Pod đang ở trạng thái `Pending` hoặc `ContainerCreating`.
-   * Chấm tròn màu **Đỏ**: Pod bị sự cố (`CrashLoopBackOff`, `Error`, `ImagePullBackOff`).
-2. **Xem chi tiết Pod (Pod Details)**:
-   * Bấm chuột vào tên Pod `backend-api-pod`.
-   * Một thanh trượt bên phải mở ra hiển thị: IP của Pod, Node đang chứa Pod, danh sách biến môi trường, mức tài nguyên CPU/Memory tiêu thụ.
-3. **Xem trực tiếp Logs ứng dụng (Pod Logs)**:
-   * Ở góc trên bên phải thanh chi tiết Pod, bấm vào biểu tượng **Pod Logs** (hình trang tài liệu).
-   * Toàn bộ log `stdout`/`stderr` của ứng dụng sẽ xuất hiện theo thời gian thực mà không cần gõ lệnh.
-4. **Mở Terminal vào bên trong Pod (Pod Shell)**:
-   * Bấm vào biểu tượng **Pod Shell** (hình dấu nhắc lệnh `>_`).
-   * Lens tự động mở một tab terminal kết nối trực tiếp vào bên trong container (`/bin/sh`).
-5. **Mở cổng kiểm thử nhanh (Port Forward)**:
-   * Trong phần thông tin Containers, cuộn xuống mục **Ports**.
-   * Bấm vào nút **Forward**: Lens sẽ tự động map cổng từ máy Mac của bạn vào thẳng bên trong Pod và cung cấp đường dẫn mở trình duyệt kiểm tra ngay lập tức.
-
----
-
-## 4. Bài Thực Hành Lab (Hands-on CLI)
-
-> **Lưu ý**: Hãy tự tay gõ từng lệnh vào terminal và quan sát đồng thời sự thay đổi trạng thái trên giao diện Lens.
-
-### Bước 1: Khởi tạo Pod
-Tại thư mục `03-k8s-fundamentals/01-pod`, áp dụng file cấu hình:
+### Bước 2: Gửi file `pod.yaml` lên cụm
+Tại terminal, gõ:
 ```bash
+cd 03-k8s-fundamentals/01-pod
 kubectl apply -f pod.yaml
 ```
-* **Hiện tượng trên Lens**: Mục **Workloads > Pods** lập tức xuất hiện dòng `backend-api-pod`. Chuyển từ trạng thái `ContainerCreating` (màu cam) sang `Running` (màu xanh lá) với cột Ready là `1/1`.
+* **Quan sát trên Terminal**: Hiện dòng `pod/backend-api-pod created`.
+* **Quan sát trên Lens (trong Namespace `default`)**:
+  * Ngay lập tức xuất hiện 1 dòng mới tên là **`backend-api-pod`**.
+  * Cột **Status** chuyển từ màu cam (`ContainerCreating` - đang tải image) sang màu xanh lá cây (**`Running`**).
+  * Nhìn sang cột **Node**: Bạn sẽ biết được `kube-scheduler` vừa xếp Pod của bạn vào máy `desktop-worker` hay `desktop-worker2`.
 
-### Bước 2: Kiểm tra thông tin chi tiết qua CLI
+### Bước 3: Kiểm tra chi tiết Pod bằng CLI và Lens
+Tại terminal, gõ:
 ```bash
-# Xem danh sách Pod kèm IP và Node
+# Xem trạng thái, IP nội bộ của Pod và tên Node đang chứa nó
 kubectl get pods -o wide
-
-# Khám nghiệm chi tiết sự kiện khởi tạo Pod
+```
+Xem lịch sử quá trình tạo Pod (cực kỳ hữu ích khi Pod bị lỗi không chạy lên được):
+```bash
 kubectl describe pod backend-api-pod
 ```
-* Quan sát phần `Events:` ở cuối đầu ra CLI: Kube-Scheduler đã gán Pod cho node nào, Kubelet kéo image và khởi chạy container ra sao.
+*(Cuộn xuống phần `Events:` ở cuối cùng để đọc từng bước K8s đã làm: Scheduled -> Pulling -> Pulled -> Created -> Started).*
 
-### Bước 3: Xem log của ứng dụng
-```bash
-kubectl logs backend-api-pod
-```
+* **Làm tương tự trên Lens**: Bấm chuột trực tiếp vào dòng `backend-api-pod` trên Lens. Một bảng thông tin trượt ra bên phải hiển thị toàn bộ thông số IP, Node, CPU/RAM, và các Events y hệt lệnh `describe`.
 
-### Bước 4: Mở cổng truy cập thử nghiệm
-```bash
-kubectl port-forward pod/backend-api-pod 3000:3000
-```
-Mở một tab terminal mới (hoặc trình duyệt):
-```bash
-curl http://localhost:3000
-```
-Kết quả phản hồi:
-```text
-Xin chào! Đây là Pod Backend đầu tiên của bạn chạy trên Kubernetes.
-```
+### Bước 4: Xem Log của ứng dụng bên trong Pod
+* **Trên CLI**:
+  ```bash
+  kubectl logs backend-api-pod
+  ```
+* **Trên Lens**: Ở góc trên bên phải của bảng thông tin `backend-api-pod` vừa mở, bấm vào biểu tượng **Pod Logs** (hình trang tài liệu). Bạn sẽ thấy log của ứng dụng đang chạy ở cổng 3000.
 
-### Bước 5: Thử nghiệm truy cập Shell nội bộ
-```bash
-kubectl exec -it backend-api-pod -- /bin/sh
-```
-Bên trong container, thử gõ:
-```sh
-uname -a
-exit
-```
+### Bước 5: Kết nối từ máy Mac vào bên trong Pod để kiểm tra HTTP (Port-Forward)
+Hiện tại Pod `backend-api-pod` đang nằm bên trong mạng nội bộ của cụm Kubernetes (`10.244.x.x`), trình duyệt trên máy Mac chưa gọi thẳng vào IP đó được. Ta cần mở một đường hầm (Port-Forward) từ cổng `3000` của máy Mac nối thẳng vào cổng `3000` của Pod.
 
-### Bước 6: Dọn dẹp tài nguyên
-```bash
-kubectl delete -f pod.yaml
-```
-* **Hiện tượng trên Lens**: Pod chuyển sang trạng thái `Terminating` và biến mất hoàn toàn khỏi danh sách.
+* **Cách 1 (Làm bằng Lens - Trực quan nhất)**:
+  1. Trong bảng chi tiết của `backend-api-pod` trên Lens, cuộn xuống phần **Containers**.
+  2. Nhìn dòng **Ports**: thấy `http: 3000/TCP`.
+  3. Bấm nút **Forward** bên cạnh (hoặc chọn `3000 -> Open in browser`). Lens sẽ tự mở trình duyệt web gọi vào Pod và hiển thị dòng chữ:
+     `Xin chào! Đây là Pod Backend đầu tiên của bạn chạy trên Kubernetes.`
+
+* **Cách 2 (Làm bằng CLI)**:
+  ```bash
+  kubectl port-forward pod/backend-api-pod 3000:3000
+  ```
+  Sau đó mở trình duyệt hoặc một tab terminal khác gõ:
+  ```bash
+  curl http://localhost:3000
+  ```
+  *(Nhấn `Ctrl + C` ở terminal chạy port-forward để tắt đường hầm khi kiểm tra xong).*
+
+### Bước 6: Truy cập vào dòng lệnh (Shell) bên trong Container
+Đôi khi bạn cần chui vào bên trong container đang chạy để kiểm tra file hoặc biến môi trường:
+* **Trên CLI**:
+  ```bash
+  kubectl exec -it backend-api-pod -- /bin/sh
+  ```
+  *(Gõ `exit` để thoát ra ngoài).*
+* **Trên Lens**: Bấm vào biểu tượng **Pod Shell** (hình dấu nhắc `>_`) ở góc trên bên phải bảng chi tiết Pod. Lens tự mở một tab terminal bên dưới cho bạn gõ lệnh trực tiếp.
+
+### Bước 7: Xóa Pod khi hoàn tất bài tập
+* **Trên CLI**:
+  ```bash
+  kubectl delete -f pod.yaml
+  ```
+* **Quan sát trên Lens**: Dòng `backend-api-pod` chuyển sang trạng thái `Terminating` rồi biến mất khỏi danh sách.
 
 ---
 
-## 5. Góc Nhìn Solution Architect & Tình Huống Thực Tế
+## 5. Câu Hỏi Thực Tế Sau Bài Thực Hành (Tư Duy Solution Architect)
 
-> **Câu hỏi phỏng vấn SA**: *Tại sao trong môi trường Production, kỹ sư KHÔNG BAO GIỜ tạo Pod trực tiếp (Naked Pod) bằng file cấu hình `kind: Pod`?*
+Sau khi vừa thực hành tạo và xóa Pod bằng tay, hãy suy nghĩ về vấn đề thực tế sau:
 
-### Phân tích kiến trúc:
-* **Không có khả năng tự phục hồi (No Self-Healing)**: Khi bạn tạo một Pod trực tiếp, nếu Worker Node chứa Pod đó bị mất điện hoặc hỏng phần cứng, Kubernetes sẽ **KHÔNG BAO GIỜ** tự động tạo lại Pod đó trên một máy chủ khác. Pod đó sẽ chết vĩnh viễn cùng Node.
-* **Không hỗ trợ Scaling**: Không thể tăng giảm số lượng bản sao bằng một thao tác.
-* **Không hỗ trợ cập nhật không gián đoạn (Zero Downtime)**: Muốn cập nhật code mới, bạn buộc phải xóa Pod cũ rồi tạo Pod mới, gây gián đoạn dịch vụ đối với người dùng cuối.
+> **Vấn đề:** Giả sử bạn đang chạy `backend-api-pod` cho khách hàng sử dụng. Bỗng nhiên máy chủ `desktop-worker` bị sập nguồn, hoặc chính bạn vô tình gõ nhầm lệnh `kubectl delete pod backend-api-pod`. Điều gì vừa xảy ra?
 
-👉 **Kết luận**: Đối tượng `Pod` chỉ đóng vai trò là "viên gạch cơ sở". Để quản trị sản xuất thực tế, chúng ta bắt buộc phải sử dụng bộ điều khiển cấp cao hơn: **Deployment** (Module 02).
+* **Thực tế bạn vừa thấy ở Bước 7**: Khi bạn xóa `backend-api-pod`, nó **biến mất vĩnh viễn**! Kubernetes **KHÔNG tự tạo lại** một Pod mới để thay thế.
+* **Lý do**: Đối tượng `Pod` đơn lẻ không có cơ chế quản lý số lượng bản sao hay tự phục hồi (Self-Healing).
+* **Hướng giải quyết (Module 02)**: Trong thực tế công việc, kỹ sư hầu như không bao giờ dùng `kind: Pod` một mình, mà sẽ bọc Pod bên trong một bộ quản lý cấp cao hơn tên là **Deployment** — đây chính là nội dung của **Module 02**.

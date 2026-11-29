@@ -1,156 +1,147 @@
-# Module 03: Service - Định Tuyến Mạng, Cân Bằng Tải & Service Discovery
+# Module 03: Service - Địa Chỉ IP Cố Định, DNS Nội Bộ & Cân Bằng Tải
 
-Tài liệu này phân tích cơ chế kết nối mạng nội bộ giữa các microservices trong Kubernetes, bản chất của Service Abstraction và cách giám sát Endpoints trên giao diện **Lens**.
+Tài liệu này tiếp nối trực tiếp vấn đề phát hiện ở cuối Module 02: Deployment tạo ra nhiều bản sao Pod nằm rải trên các Node khác nhau với địa chỉ IP thay đổi liên tục. Bài học này giải quyết bài toán định tuyến và kết nối ổn định bằng đối tượng **Service**.
 
 ---
 
-## 1. Ngữ Cảnh & Vấn Đề Doanh Nghiệp (Business Case & Pain Points)
+## 1. Ngữ Cảnh & Bài Toán Cụ Thể (Nối Tiếp Module 02)
 
-### 1.1. Vấn đề địa chỉ IP biến động liên tục của Pod (IP Volatility)
-Trong môi trường microservices, các dịch vụ cần gọi lẫn nhau liên tục (ví dụ: Frontend gọi Backend API, Backend API gọi Service Thanh toán hoặc Database). 
+Từ kết quả thực hành Module 02, hệ thống của bạn đang có 3 Pod của `backend-api-deployment` chạy rải rác trên `desktop-worker` và `desktop-worker2`.
 
-Tuy nhiên, trong Kubernetes:
 ```text
-BÀI TOÁN BẾ TẮC VỀ MẠNG CỦA POD:
-1. Pod có tính chất tạm bợ (Ephemeral):
-   - Khi hệ thống tự động scale từ 3 Pod lên 10 Pod: Có 7 Pod mới được cấp 7 địa chỉ IP mới.
-   - Khi một Node bị lỗi phần cứng: Các Pod trên đó bị xóa đi và tạo lại trên Node khác với IP hoàn toàn mới.
-   - Khi cập nhật phiên bản (Rolling Update): Toàn bộ Pod cũ bị tiêu diệt, mang theo IP cũ biến mất.
-2. Hậu quả:
-   - Nếu Frontend cấu hình IP tĩnh để gọi Backend: Toàn bộ kết nối sẽ đứt gãy sau mỗi lần deploy hoặc scale.
-   - Nếu tự dựng các phần mềm cân bằng tải như NGINX hoặc HAProxy thủ công:
-     Kỹ sư phải liên tục viết script cập nhật file cấu hình upstream mỗi khi có Pod sinh ra hoặc mất đi.
+BẾ TẮC KẾT NỐI KHI CHƯA CÓ SERVICE:
+[ Pod Frontend ] muốn gọi API tới nhóm 3 Pod Backend bên dưới:
+  - Pod Backend 1: IP 10.244.1.10 (trên desktop-worker)
+  - Pod Backend 2: IP 10.244.2.15 (trên desktop-worker2)
+  - Pod Backend 3: IP 10.244.1.18 (trên desktop-worker)
+
+VẤN ĐỀ:
+1. Nếu cấu hình cứng 3 IP này vào code Frontend: Khi 1 Pod Backend bị restart, nó được cấp
+   IP mới (ví dụ 10.244.2.22). Frontend gọi vào IP cũ sẽ bị lỗi kết nối ngay lập tức.
+2. Khi scale lên 5 Pod: Có thêm 2 IP mới sinh ra, Frontend không tự biết để chia tải sang.
 ```
 
-### 1.2. Giải pháp Kubernetes: Service Abstraction
-Kubernetes giải quyết triệt để bài toán này bằng đối tượng **Service**:
-* Cung cấp một **Địa chỉ IP ảo cố định (ClusterIP)** không bao giờ thay đổi trong suốt vòng đời của Service.
-* Cung cấp một **Tên miền DNS nội bộ ổn định**: Ví dụ `backend-service` hoặc `backend-service.default.svc.cluster.local`.
-* Tự động theo dõi các Pod sống khỏe mạnh và thực hiện cân bằng tải tuần tự (Load Balancing) đến các Pod đó.
+### Giải pháp Kubernetes: Service
+**Service** là một đối tượng mạng trừu tượng đứng phía trước nhóm Pod để làm 3 việc:
+1. Cấp **01 địa chỉ IP ảo cố định** (không bao giờ đổi dù các Pod phía sau có chết đi sống lại bao nhiêu lần).
+2. Cấp **01 tên miền DNS nội bộ cố định** (ví dụ: `http://backend-service`).
+3. Tự động theo dõi danh sách IP thực tế của các Pod khỏe mạnh và chia tải đều (**Load Balancing**) cho chúng.
 
 ---
 
-## 2. Lý Thuyết Cốt Lõi: Cơ Chế Hoạt Động Của Service
+## 2. Đọc Hiểu Từng Dòng Mã Nguồn `service.yaml`
 
-### 2.1. Cầu nối giữa Service và Pod: Nhãn (Label Selector) & Endpoints
-Service không trực tiếp chứa container. Cơ chế liên kết hoạt động như sau:
-1. Service sử dụng trường `spec.selector` (ví dụ: `app: backend-api`) để tìm kiếm các Pod mang nhãn tương ứng.
-2. Kubernetes tự động tạo ra một đối tượng phụ trợ tên là **Endpoints** (hoặc EndpointSlices), chứa danh sách IP thực tế của tất cả các Pod thỏa mãn điều kiện và đang ở trạng thái `Ready`.
-3. Khi người dùng hoặc microservice khác gửi request tới IP của Service, thành phần `kube-proxy` trên các Node sẽ chuyển tiếp gói tin trực tiếp tới một trong các IP nằm trong danh sách Endpoints.
+Hãy đọc toàn bộ file [service.yaml](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/03-service/service.yaml):
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+  labels:
+    app: backend-api
+spec:
+  type: ClusterIP
+  selector:
+    app: backend-api
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 80
+```
+
+### Giải thích chi tiết từng trường cấu hình:
+
+1. **`metadata.name: backend-service`**:
+   * Tên của Service. Đồng thời, `coredns` (Pod DNS hệ thống bạn thấy trên Lens) sẽ tự động đăng ký tên miền nội bộ là **`backend-service`**. Bất kỳ Pod nào trong cùng Namespace chỉ cần gọi `http://backend-service` là kết nối được.
+2. **`spec.type: ClusterIP`**:
+   * Loại Service mặc định của Kubernetes: Chỉ cấp 1 IP ảo nội bộ (`ClusterIP`) dùng để các Pod bên trong cụm giao tiếp với nhau. Người dùng ngoài Internet không thể gọi thẳng vào IP này.
+3. **`spec.selector` (`app: backend-api`)**:
+   * **Đây là cầu nối quan trọng nhất**: Service không chứa code, nó dùng bộ lọc nhãn `app: backend-api` để tự động tìm toàn bộ các Pod đang mang nhãn `app: backend-api` (khớp với nhãn trong `deployment.yaml` ở Module 02).
+4. **`spec.ports`**:
+   * `port: 80`: Cổng mà Service mở ra để các Pod khác gọi vào (`http://backend-service:80`).
+   * `targetPort: 80`: Cổng thực tế mà container bên trong Pod Backend đang lắng nghe (`containerPort: 80` trong `deployment.yaml`).
+
+---
+
+## 3. Luồng Hoạt Động: Cơ Chế `Service` -> `Endpoints` -> `Pods`
+
+Khi bạn tạo `backend-service`, Kubernetes tự động sinh ra một đối tượng đi kèm tên là **`Endpoints`** chứa danh sách IP hiện tại của các Pod khớp nhãn:
 
 ```text
-===================================================================================
-                     LUỒNG ĐỊNH TUYẾN MẠNG CỦA SERVICE
-===================================================================================
-
-[ CLIENT / FRONTEND POD ]
+[ POD FRONTEND / CLIENT TRONG CỤM ]
          │
-         │ Gửi HTTP Request tới DNS: "http://backend-service:80"
-         ▼
-+---------------------------------------------------------------------------------+
-| KUBERNETES SERVICE: backend-service                                             |
-| Địa chỉ IP ảo cố định: 10.96.0.45 (ClusterIP) - Không bao giờ đổi               |
-| Selector: app=backend-api                                                       |
-+---------------------------------------------------------------------------------+
+         │ Gọi tên miền: http://backend-service:80
+         ▼ (CoreDNS dịch tên miền thành ClusterIP: 10.96.x.x)
++-----------------------------------------------------------------------+
+| SERVICE: backend-service (ClusterIP cố định, Selector: app=backend-api)|
++-----------------------------------------------------------------------+
          │
-         │ Tự động tra cứu danh sách Endpoints (do kube-proxy định tuyến iptables)
+         │ Tra cứu danh sách IP sống trong đối tượng phụ trợ ENDPOINTS
          ▼
-+---------------------------------------------------------------------------------+
-| ENDPOINTS: backend-service                                                      |
-| Danh sách IP các Pod khỏe mạnh: [ 10.244.0.12, 10.244.0.13, 10.244.0.14 ]      |
-+---------------------------------------------------------------------------------+
-         │                           │                           │
-         ├───────────────────────────┼───────────────────────────┤
-         ▼ (Cân bằng tải Round-Robin)▼                           ▼
-+-----------------+         +-----------------+         +-----------------+
-| Pod 1           |         | Pod 2           |         | Pod 3           |
-| IP: 10.244.0.12 |         | IP: 10.244.0.13 |         | IP: 10.244.0.14 |
-+-----------------+         +-----------------+         +-----------------+
++-----------------------------------------------------------------------+
+| ENDPOINTS: backend-service                                            |
+| Tự động cập nhật theo thời gian thực:                                 |
+|   - 10.244.1.10:80                                                    |
+|   - 10.244.2.15:80                                                    |
+|   - 10.244.1.18:80                                                    |
++-----------------------------------------------------------------------+
+         │                        │                        │
+         ▼                        ▼                        ▼
+  [ Pod Backend 1 ]        [ Pod Backend 2 ]        [ Pod Backend 3 ]
 ```
 
-### 2.2. Bảng so sánh 3 loại Service phổ biến nhất
+### Bảng phân biệt 3 loại Service phổ biến:
 
-| Loại Service | Phạm vi truy cập | Cơ chế hoạt động | Ngữ cảnh sử dụng |
-| :--- | :--- | :--- | :--- |
-| **`ClusterIP`** *(Mặc định)* | Chỉ trong nội bộ Cluster. | Cấp 1 IP ảo nội bộ và DNS. Bên ngoài Internet hoàn toàn không thể gọi tới. | Dùng cho **Backend Microservices, Database nội bộ, Redis Cache**. |
-| **`NodePort`** | Mạng nội bộ và bên ngoài cụm. | Mở một cổng tĩnh (từ dải 30000-32767) trên TẤT CẢ các Worker Node vật lý. Truy cập qua `<Node-IP>:<NodePort>`. | Dùng trong môi trường kiểm thử (Lab/Staging) hoặc mạng On-Premise nội bộ. |
-| **`LoadBalancer`** | Toàn bộ Internet. | Tương tác với Cloud Provider (AWS, GCP, Azure) để tự động cấp phát một Load Balancer vật lý (kèm IP Public). | Dùng khi cần public trực tiếp dịch vụ ra Internet (lưu ý chi phí đám mây cao). |
+| Loại Service | Phạm vi gọi được | Ngữ cảnh sử dụng |
+| :--- | :--- | :--- |
+| **`ClusterIP`** *(Mặc định)* | Chỉ bên trong Cluster. | Giao tiếp nội bộ: Frontend gọi Backend, Backend gọi Database/Redis. |
+| **`NodePort`** | Gọi được từ máy ngoài qua IP của Node + 1 cổng tĩnh (30000-32767). | Dùng để test nhanh trong môi trường nội bộ/lab. |
+| **`LoadBalancer`** | Gọi từ Internet công khai qua IP Public của Cloud Load Balancer. | Dùng khi muốn đưa một dịch vụ ra ngoài Internet (tuy nhiên chi phí cao, thực tế thường dùng Ingress ở Module 07). |
 
 ---
 
-## 3. Hướng Dẫn Quan Sát Trực Quan Trên Lens IDE
+## 4. Hướng Dẫn Thực Hành Từng Bước & Đối Chiếu Trên Lens
 
-Giao diện **Lens** giúp bạn quan sát rõ ràng mối quan hệ giữa Service và các Pod IP:
-
-```text
-LENS MENU > NETWORK > SERVICES
-+-----------------------------------------------------------------------------------------+
-| Name              Namespace   Type        Cluster IP    Ports         External IP   Age |
-| backend-service   default     ClusterIP   10.96.0.45    80:31234/TCP  <none>        2m  |
-+-----------------------------------------------------------------------------------------+
-
-LENS MENU > NETWORK > ENDPOINTS
-+-----------------------------------------------------------------------------------------+
-| Name              Namespace   Endpoints                                          Age    |
-| backend-service   default     10.244.0.12:80, 10.244.0.13:80, 10.244.0.14:80     2m     |
-+-----------------------------------------------------------------------------------------+
-```
-
-### Các thao tác trực quan chính trên Lens:
-1. **Kiểm tra thông tin Service (Service Details)**:
-   * Vào mục **Network > Services**, bấm vào `backend-service`.
-   * Quan sát: **Cluster IP**, danh sách cổng (`Port -> TargetPort`), và mục **Selector** (`app=backend-api`).
-2. **Kiểm tra danh sách Endpoints liên kết**:
-   * Vào mục **Network > Endpoints**, bấm vào `backend-service`.
-   * Bạn sẽ thấy danh sách cụ thể từng địa chỉ IP của các Pod đang được Service quản lý.
-   * Nếu bạn scale tăng số lượng Pod trong Deployment, danh sách Endpoints trên màn hình này sẽ tự động nhảy số thêm IP ngay tức thì.
-3. **Thực hiện Port Forward trực tiếp từ Service**:
-   * Tại màn hình chi tiết Service trong Lens, bấm nút **Port Forward**.
-   * Nhập cổng muốn mở trên máy Mac (ví dụ `8080`). Lens sẽ chuyển hướng lưu lượng từ `localhost:8080` qua Service tới các Pod phía sau một cách mượt mà.
-
----
-
-## 4. Bài Thực Hành Lab (Hands-on CLI)
-
-### Bước 1: Đảm bảo Deployment đang hoạt động
-Nếu chưa chạy Deployment từ bài trước, hãy áp dụng lại:
+### Bước 1: Đảm bảo Deployment của Module 02 đang chạy
+Nếu cuối Module 02 bạn đã xóa Deployment, hãy bật lại nó để có sẵn 3 Pod làm đích đến cho Service:
 ```bash
+cd 03-k8s-fundamentals/03-service
 kubectl apply -f ../02-deployment/deployment.yaml
 ```
+Kiểm tra trên Lens mục `Workloads > Pods` (Namespace `default`) thấy đủ 3 Pod `Running`.
 
-### Bước 2: Tạo Service kết nối nội bộ
-Tại thư mục `03-k8s-fundamentals/03-service`, áp dụng cấu hình:
+### Bước 2: Tạo Service `backend-service`
 ```bash
 kubectl apply -f service.yaml
 ```
+* **Quan sát trên Lens**:
+  1. Vào menu bên trái: **`Network > Services`**. Bạn sẽ thấy `backend-service`, cột **Type** là `ClusterIP`, cột **Cluster IP** có một địa chỉ dạng `10.96.x.x`.
+  2. Vào menu bên trái: **`Network > Endpoints`**. Bấm vào dòng `backend-service` -> Bạn sẽ thấy danh sách **chính xác 3 IP của 3 Pod Backend** được tự động điền vào đây!
 
-### Bước 3: Kiểm tra Service và Endpoints qua CLI
+### Bước 3: Kiểm chứng tự động cập nhật Endpoints trên CLI và Lens
+Đối chiếu trực tiếp bằng CLI:
 ```bash
-# Xem thông tin Service
 kubectl get svc backend-service
-
-# Xem danh sách IP thực tế của Pods được gắn vào Service
 kubectl get endpoints backend-service
-```
-* Đối chiếu kết quả lệnh trên với danh sách IP của Pod:
-```bash
 kubectl get pods -o wide -l app=backend-api
 ```
--> Bạn sẽ thấy các địa chỉ IP trong Endpoints trùng khớp 100% với IP của 3 Pod đang chạy.
+* Bạn sẽ thấy IP trong `kubectl get endpoints` khớp 100% với cột `IP` của 3 Pod.
+* **Thử nghiệm**: Thử chạy `kubectl scale deployment backend-api-deployment --replicas=5`, rồi nhìn lại mục **`Network > Endpoints`** trên Lens: Danh sách IP tự động tăng từ 3 lên 5 ngay tức thì mà bạn không cần sửa bất kỳ dòng nào trong `service.yaml`!
 
-### Bước 4: Kiểm thử Service Discovery & DNS nội bộ bằng Pod tạm thời
-Để kiểm tra xem các Pod khác có thể gọi tên miền `http://backend-service` được hay không, khởi chạy một container curl độc lập:
+### Bước 4: Dùng một Pod tạm để gọi thử `http://backend-service` từ bên trong cụm
+Vì `ClusterIP` chỉ gọi được từ bên trong cụm, ta tạo tạm một container có công cụ `curl` chạy bên trong cụm để kiểm tra DNS nội bộ:
 ```bash
-kubectl run curl-client --image=curlimages/curl --restart=Never -it --rm -- \
+kubectl run curl-test --image=curlimages/curl --restart=Never -it --rm -- \
   curl -s http://backend-service
 ```
-* **Kết quả quan sát**: Màn hình in ra phản hồi từ một trong các Pod Backend.
-* Chạy lại lệnh trên nhiều lần: Bạn sẽ nhận thấy traffic được tự động phân phối luân phiên tới các Pod khác nhau trong cụm.
+* **Kết quả quan sát**: Hệ thống trả về thông tin Server name (chính là tên của 1 trong các Pod Backend) và IP của Pod đó.
+* Nếu chạy lại lệnh trên 3-4 lần liên tiếp, bạn sẽ thấy **Server name thay đổi luân phiên** giữa các Pod khác nhau — đó chính là tính năng cân bằng tải (Load Balancing) tự động của Service!
 
-### Bước 5: Thử nghiệm hiện tượng "Mất Endpoints" (Lỗi phổ biến nhất)
-Mở file `service.yaml`, cố tình sửa nhãn trong phần `selector` thành `app: wrong-label` và apply lại:
+### Bước 5: Thử nghiệm lỗi phổ biến nhất (Gõ sai Selector Label)
+Để nhớ sâu cơ chế ghép nối của `selector`, hãy thử tạo 1 Service bị gõ nhầm nhãn `app: wrong-name`:
 ```bash
-# Giả lập lỗi gõ sai nhãn
 kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Service
@@ -159,35 +150,34 @@ metadata:
 spec:
   type: ClusterIP
   selector:
-    app: wrong-label
+    app: wrong-name
   ports:
     - port: 80
       targetPort: 80
 EOF
 ```
-Kiểm tra lại endpoints:
+Kiểm tra lại:
 ```bash
 kubectl get endpoints backend-service
 ```
-* **Hiện tượng trên Lens & CLI**: Cột Endpoints hiển thị `<none>`.
-* Trên Lens: Mở mục Network > Endpoints, bạn sẽ thấy danh sách trống trơn. Đây là nguyên nhân số 1 dẫn đến lỗi mất kết nối giữa các microservices!
+* **Hiện tượng trên CLI & Lens**: Cột Endpoints hiển thị `<none>` (trống trơn trên Lens mục `Network > Endpoints`). Khi gặp lỗi mất kết nối trong dự án thực tế, kiểm tra `Endpoints` trống hay không là thao tác chẩn đoán đầu tiên.
 
-### Bước 6: Khôi phục cấu hình chuẩn và dọn dẹp
+### Bước 6: Khôi phục chuẩn và dọn dẹp
 ```bash
+# Áp dụng lại file service chuẩn để thấy Endpoints sáng xanh trở lại
 kubectl apply -f service.yaml
+
+# Dọn dẹp bài lab khi học xong
 kubectl delete -f service.yaml
+kubectl delete -f ../02-deployment/deployment.yaml
 ```
 
 ---
 
-## 5. Góc Nhìn Solution Architect & Tình Huống Thực Tế
+## 5. Câu Hỏi Thực Tế & Cầu Nối Sang Module 04
 
-> **Tình huống phỏng vấn SA**: *Một cụm Kubernetes có 50 Microservices. Mỗi microservice có nên tạo một Service dạng `type: LoadBalancer` để các service khác gọi nhau không?*
+> **Vấn đề phát sinh từ Module 03:**
+> Lúc này các Microservice bên trong cụm đã gọi được nhau ổn định qua tên miền Service (ví dụ Backend API có thể gọi sang `postgres-service`).
+> Nhưng trong mã nguồn Backend API (`02-app-source/server.js`), làm thế nào để ứng dụng biết phải kết nối tới `DB_HOST = "postgres-service"`, `PORT = 3000` hay mật khẩu Database mà **không phải viết cứng (hardcode)** trực tiếp vào trong code hay Docker image?
 
-### Phân tích kiến trúc:
-* **Tuyệt đối không!**
-* **Vấn đề chi phí (Cost)**: Trên Cloud (như AWS), mỗi Service `LoadBalancer` sẽ sinh ra một Network Load Balancer (NLB) thật với chi phí khoảng 20-30$/tháng. 50 services sẽ tiêu tốn hơn 1,000$/tháng chỉ riêng tiền Load Balancer.
-* **Độ trễ và bảo mật (Latency & Security)**: Nếu gọi qua LoadBalancer công khai, gói tin phải đi vòng ra ngoài Internet rồi mới quay ngược lại cụm, gây tăng độ trễ và mở rộng bề mặt tấn công mạng.
-* **Chuẩn thiết kế**:
-  * 100% giao tiếp giữa các Microservices nội bộ **bắt buộc dùng Service loại `ClusterIP`**.
-  * Chỉ các cổng đón khách từ Internet mới đi qua một tầng gateway duy nhất: **Ingress** (Module 07).
+Đó chính là bài toán tách biệt cấu hình bằng **ConfigMap & Secret** ở **Module 04**.

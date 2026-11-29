@@ -1,179 +1,192 @@
-# Module 02: Deployment & ReplicaSet - Quản Lý Vòng Đời & Zero-Downtime
+# Module 02: Deployment - Tự Phục Hồi & Cập Nhật Không Gián Đoạn
 
-Tài liệu này phân tích cơ chế quản lý vòng đời ứng dụng, chiến lược cập nhật phiên bản không gián đoạn dịch vụ (Zero-Downtime Rolling Update) và khả năng tự phục hồi (Self-Healing) của Kubernetes.
-
----
-
-## 1. Ngữ Cảnh & Vấn Đề Doanh Nghiệp (Business Case & Pain Points)
-
-### 1.1. Nỗi đau triển khai phiên bản mới trong môi trường truyền thống
-Trong mô hình triển khai cũ (trên máy chủ ảo đơn lẻ hoặc dùng script thủ công):
-
-```text
-KỊCH BẢN THẢM HỌA TRIỂN KHAI PHIÊN BẢN (TRUYỀN THỐNG)
-1. Đội ngũ phát hành phiên bản mới (v2.0):
-   - Kỹ sư SSH vào máy chủ -> Chạy lệnh dừng ứng dụng v1.0 (Stop Container/Process).
-   - Bắt đầu kéo mã nguồn mới hoặc Docker Image v2.0 về máy.
-   - Chạy lệnh khởi động ứng dụng v2.0.
-   - Thời gian ứng dụng khởi động và kết nối Database: Mất từ 30 giây đến 2 phút.
-2. Hậu quả đối với doanh nghiệp:
-   - Trong khoảng 2 phút đó, toàn bộ người dùng truy cập web/app đều nhận mã lỗi "502 Bad Gateway"
-     hoặc "Connection Refused". Doanh nghiệp bị gián đoạn đơn hàng, giảm uy tín thương hiệu.
-   - Nếu mã nguồn v2.0 gặp lỗi nghiêm trọng (Bug khởi động): Kỹ sư hoảng loạn tìm cách khôi phục lại
-     phiên bản v1.0 cũ, thời gian gián đoạn kéo dài thành 15 - 30 phút.
-3. Sự cố lúc nửa đêm:
-   - Một tiến trình backend bị crash do lỗi phân bổ bộ nhớ lúc 2 giờ sáng. Không có ai trực hệ thống,
-     dịch vụ chết đến sáng hôm sau cho đến khi có người vào khởi động lại thủ công.
-```
-
-### 1.2. Giải pháp Kubernetes: Deployment & ReplicaSet
-Để giải quyết bài toán trên, Kubernetes cung cấp đối tượng **Deployment** với hai năng lực cốt lõi:
-1. **Self-Healing (Tự phục hồi liên tục)**: Luôn đảm bảo số lượng bản sao (replicas) mong muốn chạy trên cụm. Nếu 1 Pod bị chết, 1 Pod mới được sinh ra ngay tức thì.
-2. **Rolling Update (Cập nhật cuốn chiếu)**: Khởi chạy từng Pod mới, kiểm tra sức khỏe thành công mới dần dần tắt các Pod cũ. Đảm bảo người dùng không bao giờ gặp lỗi gián đoạn dịch vụ.
+Tài liệu này tiếp nối trực tiếp vấn đề phát hiện ở cuối Module 01: khi chạy một `Pod` đơn lẻ, nếu Pod bị xóa hoặc Node gặp sự cố, ứng dụng chết vĩnh viễn. Bài học này giải quyết triệt để vấn đề đó bằng đối tượng **Deployment**.
 
 ---
 
-## 2. Lý Thuyết Cốt Lõi: Cấu Trúc Phân Tầng Deployment -> ReplicaSet -> Pod
+## 1. Ngữ Cảnh & Bài Toán Cụ Thể (Nối Tiếp Module 01)
 
-Một Deployment không trực tiếp tạo ra Pod. Nó sử dụng mô hình kiến trúc phân cấp 3 tầng:
+Ở cuối Module 01, bạn đã chạy thành công `backend-api-pod`. Tuy nhiên, thực tế vận hành doanh nghiệp đặt ra 3 bài toán mà `kind: Pod` không thể giải quyết:
+
+1. **Không tự phục hồi (No Self-Healing)**: Nếu máy chủ `desktop-worker` bị tắt nguồn lúc 2 giờ sáng hoặc bạn lỡ tay xóa `backend-api-pod`, Pod đó biến mất hoàn toàn và không tự mọc lại.
+2. **Không đủ tải khi có nhiều người dùng (Scaling)**: Bạn chỉ có 1 bản sao duy nhất. Khi lượng truy cập tăng gấp 3 lần, bạn không thể copy-paste thành 3 file `pod-1.yaml`, `pod-2.yaml`, `pod-3.yaml` để quản lý thủ công.
+3. **Gián đoạn khi cập nhật phiên bản mới (Downtime)**: Nếu muốn nâng cấp code từ bản `v1` lên `v2` trên Docker truyền thống, bạn phải dừng container cũ -> chạy container mới. Trong khoảng thời gian chuyển giao đó, khách hàng gặp lỗi mất kết nối.
 
 ```text
-===================================================================================
-                  MÔ HÌNH PHÂN CẤP QUẢN TRỊ DEPLOYMENT
-===================================================================================
+GIẢI PHÁP: DEPLOYMENT QUẢN LÝ PHÂN CẤP 3 TẦNG
 
 [ DEPLOYMENT: backend-api-deployment ]
-  (Nhiệm vụ: Quản lý chiến lược cập nhật, các mốc lịch sử rollout và rollback)
+  (Nhiệm vụ: Quản lý chiến lược nâng cấp từ v1 -> v2, lưu lịch sử để Rollback)
        │
-       ├─────────────────────────────────────────┐
-       ▼ (Quản lý phiên bản v1)                  ▼ (Quản lý phiên bản v2)
-[ REPLICASET: v1 (Replicas: 3 -> 0) ]     [ REPLICASET: v2 (Replicas: 0 -> 3) ]
-  (Nhiệm vụ: Duy trì số lượng Pod)          (Nhiệm vụ: Duy trì số lượng Pod)
-       │                                         │
-       ├── Pod: backend-v1-abc1 (Tắt dần)        ├── Pod: backend-v2-xyz1 (Bật trước)
-       ├── Pod: backend-v1-abc2 (Tắt dần)        ├── Pod: backend-v2-xyz2 (Bật trước)
-       └── Pod: backend-v1-abc3 (Tắt dần)        └── Pod: backend-v2-xyz3 (Bật trước)
+       ▼ (Tự động tạo và điều khiển)
+[ REPLICASET: backend-api-deployment-xxxx ]
+  (Nhiệm vụ: Đếm và ép cụm luôn giữ ĐÚNG số lượng 3 Pod đang sống)
+       │
+       ├── [ POD 1 ] ---> Chạy trên desktop-worker
+       ├── [ POD 2 ] ---> Chạy trên desktop-worker2
+       └── [ POD 3 ] ---> Chạy trên desktop-worker
 ```
 
-### 2.1. Cơ chế Rolling Update (Cuốn Chiếu)
-Khi bạn cập nhật Docker Image trong Deployment từ `nginxdemos/hello:plain-text` sang một image mới:
-1. Deployment Controller tạo một **ReplicaSet mới** đại diện cho phiên bản mới.
-2. ReplicaSet mới khởi động Pod mới (dựa trên tham số `maxSurge`).
-3. Khi Pod mới đạt trạng thái `Ready` -> ReplicaSet cũ mới tiến hành hạ bớt 1 Pod cũ (dựa trên tham số `maxUnavailable`).
-4. Quá trình lặp lại cho đến khi toàn bộ Pod cũ được thay thế bằng Pod mới.
-5. ReplicaSet cũ **không bị xóa**, mà được giữ lại với số lượng `replicas: 0` để sẵn sàng cho thao tác **Rollback** tức thì nếu cần.
-
-### 2.2. Hai tham số kiểm soát an toàn của RollingUpdate
-
-| Tham số | Ý nghĩa kỹ thuật | Khuyến nghị cho Production |
-| :--- | :--- | :--- |
-| **`maxSurge`** | Số lượng Pod mới được phép tạo thêm vượt quá chỉ tiêu `replicas` trong lúc đang deploy. | Đặt `1` hoặc `25%`. |
-| **`maxUnavailable`** | Số lượng Pod tối đa được phép thiếu hụt so với chỉ tiêu `replicas` trong lúc đang deploy. | Đặt `0` để cam kết hệ thống luôn duy trì 100% năng lực phục vụ, không bị nghẽn tải. |
+* **Điểm cốt lõi cần nhớ**: Bạn chỉ cần viết và áp dụng file **Deployment**. Deployment sẽ tự động tạo ra **ReplicaSet**, và ReplicaSet sẽ tự động tạo ra đủ số lượng **Pod** rải đều lên `desktop-worker` và `desktop-worker2`.
 
 ---
 
-## 3. Hướng Dẫn Quan Sát Trực Quan Trên Lens IDE
+## 2. Đọc Hiểu Từng Dòng Mã Nguồn `deployment.yaml`
 
-Giao diện **Lens** giúp bạn quan sát trực tiếp chuyển động của Rolling Update và Self-Healing:
+Hãy đọc toàn bộ file [deployment.yaml](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/02-deployment/deployment.yaml):
 
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-api-deployment
+  labels:
+    app: backend-api
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: backend-api
+  template:
+    metadata:
+      labels:
+        app: backend-api
+        tier: backend
+    spec:
+      containers:
+        - name: backend-api
+          image: nginxdemos/hello:plain-text
+          ports:
+            - containerPort: 80
+              name: http
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+```
+
+### Giải thích chi tiết từng khối cấu hình:
+
+1. **`apiVersion: apps/v1` và `kind: Deployment`**:
+   * Đối tượng `Pod` nằm ở nhóm lõi `v1`, còn `Deployment` nằm ở nhóm ứng dụng `apps/v1`.
+2. **`spec.replicas: 3`**:
+   * Trạng thái mong muốn (Desired State): Yêu cầu cụm luôn duy trì chính xác 3 bản sao Pod chạy song song.
+3. **`spec.strategy` (Chiến lược cập nhật không gián đoạn - RollingUpdate)**:
+   * `maxSurge: 1`: Trong lúc nâng cấp từ 3 Pod cũ sang 3 Pod mới, K8s được phép bật dư tối đa 1 Pod (tổng cộng tối đa 4 Pod cùng tồn tại trong giây lát).
+   * `maxUnavailable: 0`: Trong lúc nâng cấp, **không được phép** thiếu bất kỳ Pod nào dưới con số `3`. Nghĩa là Pod mới phải khởi động xong thì K8s mới được phép tắt 1 Pod cũ.
+4. **`spec.selector.matchLabels` (Cầu nối tìm kiếm Pod)**:
+   * `app: backend-api`: Quy định Deployment này sẽ nhận trách nhiệm quản lý và đếm tất cả các Pod nào có dán nhãn `app: backend-api`.
+5. **`spec.template` (Khuôn đúc Pod)**:
+   * Toàn bộ phần bên dưới `template:` thực chất chính là một cấu trúc `Pod` thu nhỏ (giống y hệt phần `metadata` và `spec` bạn đã học ở Module 01).
+   * **Lưu ý bắt buộc**: Nhãn trong `template.metadata.labels` (`app: backend-api`) **phải khớp** với `spec.selector.matchLabels` ở trên, nếu không Kubernetes sẽ báo lỗi không tạo được Deployment.
+
+---
+
+## 3. Luồng Hoạt Động: Rolling Update & Self-Healing
+
+### 3.1. Cơ chế Tự phục hồi (Self-Healing)
+Khi 1 Pod trên `desktop-worker` bị xóa hoặc bị crash:
 ```text
-LENS MENU > WORKLOADS > DEPLOYMENTS
-+-----------------------------------------------------------------------------------------+
-| Name                      Namespace   Pods    Replicas   Conditions   Age   Selector        |
-| backend-api-deployment    default     3/3     3          Available    5m    app=backend-api |
-+-----------------------------------------------------------------------------------------+
-
-LENS MENU > WORKLOADS > REPLICASETS
-+-----------------------------------------------------------------------------------------+
-| Name                                Namespace   Desired   Current   Ready   Age         |
-| backend-api-deployment-7b89f8c      default     3         3         3       5m          |
-+-----------------------------------------------------------------------------------------+
+Hiện tại: 2 Pod  <--- (Lệch so với Desired State: 3 Pod)
+       │
+       ▼
+ReplicaSet Controller phát hiện thiếu 1 Pod
+       │
+       ▼
+Tự động gọi API tạo mới 1 Pod thay thế ngay lập tức ---> Trở lại đủ 3 Pod
 ```
 
-### Các thao tác trực quan chính trên Lens:
-1. **Quan sát biểu đồ vòng tròn bản sao (Replica Status)**:
-   * Cột **Pods** hiển thị `3/3` với vòng tròn xanh khép kín: Toàn bộ bản sao đều đang hoạt động tốt.
-2. **Thực hiện Scale trực tiếp trên giao diện**:
-   * Bấm vào nút menu 3 chấm dọc bên cạnh Deployment -> Chọn **Scale**.
-   * Nhập số lượng mong muốn (ví dụ `5`) và bấm **Scale**: Quan sát các Pod mới lập tức xuất hiện trong mục Workloads > Pods.
-3. **Quan sát Rolling Update thời gian thực**:
-   * Mở song song màn hình **Workloads > ReplicaSets**.
-   * Khi cập nhật image: Bạn sẽ thấy một ReplicaSet mới xuất hiện với số Pod tăng dần (`0 -> 1 -> 2 -> 3`), trong khi ReplicaSet cũ giảm dần (`3 -> 2 -> 1 -> 0`).
-4. **Kiểm tra lịch sử phát hành**:
-   * Bấm vào tên Deployment -> Cuộn xuống mục **ReplicaSets**: Xem lại toàn bộ các phiên bản đã từng triển khai trước đó.
+### 3.2. Cơ chế Cập nhật cuốn chiếu (Rolling Update) từ bản cũ sang bản mới
+```text
+Bước 1 (Khởi đầu):    [ReplicaSet v1: 3 Pods]   |   [ReplicaSet v2: 0 Pod]
+Bước 2 (maxSurge=1):  [ReplicaSet v1: 3 Pods]   |   [ReplicaSet v2: Bật 1 Pod mới]
+Bước 3 (Pod mới OK):  [ReplicaSet v1: Tắt 1 Pod]|   [ReplicaSet v2: 1 Pod]
+... (Lặp lại cuốn chiếu từng Pod một) ...
+Bước cuối:            [ReplicaSet v1: 0 Pod]    |   [ReplicaSet v2: 3 Pods]
+                      (Vẫn giữ lại v1 để dự phòng Rollback tức thì!)
+```
 
 ---
 
-## 4. Bài Thực Hành Lab (Hands-on CLI)
+## 4. Hướng Dẫn Thực Hành Từng Bước & Đối Chiếu Trên Lens
 
-### Bước 1: Triển khai Deployment với 3 bản sao
-Tại thư mục `03-k8s-fundamentals/02-deployment`, chạy lệnh:
+### Bước 1: Chuẩn bị màn hình Lens
+* Mở **Lens**, đảm bảo ô lọc **Namespace** ở phía trên vẫn đang chọn **`default`**.
+* Mở sẵn màn hình **`Workloads > Deployments`** (hoặc **`Workloads > Pods`**).
+
+### Bước 2: Triển khai Deployment lên cụm
+Tại terminal, di chuyển vào thư mục bài học và chạy lệnh:
 ```bash
+cd 03-k8s-fundamentals/02-deployment
 kubectl apply -f deployment.yaml
 ```
-* **Hiện tượng trên Lens**:
-  * Vào **Workloads > Deployments**: Thấy `backend-api-deployment` (3/3 Ready).
-  * Vào **Workloads > ReplicaSets**: Thấy 1 ReplicaSet được tạo tự động.
-  * Vào **Workloads > Pods**: Thấy xuất hiện đồng thời 3 Pod với tiền tố tên giống nhau.
+* **Quan sát trên Lens**:
+  * Tại **`Workloads > Deployments`**: Xuất hiện `backend-api-deployment`, cột **Pods** hiển thị vòng tròn xanh `3/3`.
+  * Tại **`Workloads > ReplicaSets`**: Tự động xuất hiện 1 ReplicaSet có tên dạng `backend-api-deployment-xxxxxxx`.
+  * Tại **`Workloads > Pods`**: Xuất hiện đồng thời 3 Pod. Hãy nhìn sang cột **Node** — bạn sẽ thấy `kube-scheduler` tự động rải 3 Pod này ra cả hai máy `desktop-worker` và `desktop-worker2`.
 
-### Bước 2: Thử nghiệm cơ chế Self-Healing (Tự phục hồi)
-Thực hiện xóa cưỡng bức 1 Pod bất kỳ để kiểm tra phản ứng của hệ thống:
+### Bước 3: Kiểm chứng Self-Healing (Xóa tay 1 Pod xem có tự mọc lại không)
+Chạy lệnh sau để xóa ngẫu nhiên Pod đầu tiên:
 ```bash
-# Lấy tên Pod đầu tiên và thực hiện lệnh xóa
 TARGET_POD=$(kubectl get pods -l app=backend-api -o jsonpath='{.items[0].metadata.name}')
-echo "Tiến hành xóa Pod: $TARGET_POD"
+echo "Đang xóa Pod: $TARGET_POD"
 kubectl delete pod $TARGET_POD
 ```
-* **Hiện tượng trên Lens & CLI**:
-  * Chạy ngay lệnh `kubectl get pods -l app=backend-api`.
-  * Trên Lens: Pod bị xóa chuyển sang màu xám (`Terminating`), đồng thời một Pod hoàn toàn mới với tên mới xuất hiện ở trạng thái `ContainerCreating` rồi sang `Running`.
-  * Số lượng Pod luôn được đảm bảo chính xác là 3.
+Kiểm tra ngay danh sách Pod:
+```bash
+kubectl get pods -l app=backend-api -o wide
+```
+* **Quan sát trên Lens (`Workloads > Pods`)**: Pod cũ biến mất, đồng thời một Pod hoàn toàn mới với hậu tố tên ngẫu nhiên khác đã xuất hiện và chuyển sang xanh `Running`. Tổng số Pod vẫn luôn giữ đúng là `3`.
 
-### Bước 3: Thử nghiệm mở rộng quy mô (Scale Out)
-Tăng số lượng bản sao từ 3 lên 5:
+### Bước 4: Mở rộng quy mô lên 5 bản sao (Scaling)
+Giả sử lưu lượng truy cập tăng đột biến, chạy lệnh tăng lên 5 Pod:
 ```bash
 kubectl scale deployment backend-api-deployment --replicas=5
-kubectl get pods -l app=backend-api
+kubectl get pods -l app=backend-api -o wide
 ```
-* **Hiện tượng trên Lens**: Vòng tròn replica cập nhật thành `5/5`, 2 Pod mới được khởi chạy ngay lập tức.
+* **Quan sát trên Lens**: Vào `Workloads > Deployments`, cột **Pods** cập nhật thành `5/5`. Vào `Workloads > Pods`, thấy ngay 5 Pod chạy rải trên 2 Worker Nodes.
+*(Thao tác nhanh trên Lens: Bấm menu 3 chấm bên phải dòng Deployment -> chọn **Scale** -> kéo thanh trượt số lượng và bấm Apply).*
 
-### Bước 4: Thử nghiệm Rolling Update phiên bản mới
-Cập nhật image của Deployment sang phiên bản khác:
+### Bước 5: Cập nhật phiên bản mới (Rolling Update) và Quay xe (Rollback)
+Đổi Docker Image của Deployment sang bản mới (`nginxdemos/hello:latest`):
 ```bash
 kubectl set image deployment/backend-api-deployment backend-api=nginxdemos/hello:latest
-```
-Theo dõi tiến trình rollout theo thời gian thực:
-```bash
 kubectl rollout status deployment/backend-api-deployment
 ```
-* **Hiện tượng trên Lens**: Vào **Workloads > ReplicaSets**, bạn sẽ nhìn thấy quá trình chuyển giao Pod từ ReplicaSet cũ sang ReplicaSet mới một cách mượt mà.
+* **Quan sát trên Lens (`Workloads > ReplicaSets`)**: Bạn sẽ nhìn thấy **2 ReplicaSet** cùng tồn tại: ReplicaSet mới có số Pod tăng lên `5/5`, còn ReplicaSet cũ giảm về `0/0` (nhưng không bị xóa).
 
-### Bước 5: Thử nghiệm Rollback khi gặp sự cố
-Xem lại lịch sử các đợt phát hành:
+Bây giờ giả sử bản mới có lỗi, chạy lệnh khôi phục về phiên bản trước đó:
 ```bash
 kubectl rollout history deployment/backend-api-deployment
-```
-Quay xe khôi phục về phiên bản trước đó:
-```bash
 kubectl rollout undo deployment/backend-api-deployment
 ```
-* **Hiện tượng trên Lens**: ReplicaSet trước đó ngay lập tức được nâng số lượng Pod lên lại, phiên bản lỗi được giảm về 0.
+* **Quan sát trên Lens (`Workloads > ReplicaSets`)**: ReplicaSet cũ lập tức được nâng số Pod lên lại `5`, còn ReplicaSet mới giảm về `0`.
 
-### Bước 6: Dọn dẹp tài nguyên
+### Bước 6: Dọn dẹp (hoặc giữ lại để làm bước tiếp theo cho Module 03)
+Nếu muốn dọn sạch trước khi nghỉ:
 ```bash
 kubectl delete -f deployment.yaml
 ```
+*(Nếu bạn chuẩn bị học tiếp Module 03 ngay, hãy để nguyên Deployment này hoặc chạy `kubectl apply -f deployment.yaml` lại ở đầu Module 03).*
 
 ---
 
-## 5. Góc Nhìn Solution Architect & Tình Huống Thực Tế
+## 5. Câu Hỏi Thực Tế & Cầu Nối Sang Module 03
 
-> **Tình huống thực tế**: *Một kỹ sư deploy một đoạn code backend gặp lỗi runtime nghiêm trọng: process vừa start là crash ngay lập tức. Làm sao để cụm Kubernetes không làm sập hệ thống hiện tại của khách hàng?*
+> **Vấn đề phát sinh từ Module 02:**
+> Ở Bước 3 vừa rồi, khi bạn xóa một Pod cũ, Deployment đã tự tạo ra một Pod mới thay thế. Nhưng nếu bạn chạy lệnh `kubectl get pods -o wide` trước và sau khi xóa, bạn sẽ phát hiện **địa chỉ IP của Pod mới hoàn toàn khác với IP của Pod cũ** (ví dụ từ `10.244.1.5` đổi thành `10.244.2.9`).
+> Ngoài ra, khi bạn scale từ 3 lên 5 Pod, hệ thống có 5 địa chỉ IP khác nhau nằm trên 2 Node khác nhau.
 
-### Phân tích giải pháp kiến trúc:
-1. **Thiết lập `maxUnavailable: 0`**: Bắt buộc Kubernetes không được phép hạ bất kỳ Pod phiên bản cũ nào chừng nào Pod phiên bản mới chưa vượt qua kiểm tra sức khỏe.
-2. **Kết hợp với Readiness Probe (Module 05)**:
-   * Khi Pod phiên bản lỗi được bật lên, nó sẽ không thể trả về HTTP 200 ở endpoint kiểm tra.
-   * Kubernetes nhận thấy Pod mới không đạt trạng thái `Ready`.
-   * Quá trình Rolling Update bị **treo lại (Pause)** ngay tại chỗ. Không có thêm Pod lỗi nào được nhân bản.
-   * Toàn bộ 100% người dùng vẫn tiếp tục được phục vụ bởi các Pod cũ ở ReplicaSet cũ. Không có một request nào bị lỗi!
+Vậy nếu một dịch vụ Frontend (hoặc một dịch vụ Backend khác) muốn gọi API tới 5 Pod này:
+* Làm sao Frontend biết được 5 địa chỉ IP đó là gì?
+* Làm sao khi Pod cũ chết và Pod mới sinh ra mang IP mới, kết nối không bị đứt?
+
+Đó chính là bài toán mà **Service** ở **Module 03** ra đời để giải quyết.
