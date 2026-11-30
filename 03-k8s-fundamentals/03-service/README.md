@@ -128,10 +128,10 @@ kubectl get endpoints backend-service
 kubectl get pods -o wide -l app=backend-api
 ```
 * Bạn sẽ thấy IP trong `kubectl get endpoints` khớp 100% với cột `IP` của 3 Pod.
-* **Thử nghiệm**: Thử chạy `kubectl scale deployment backend-api-deployment --replicas=5`, rồi nhìn lại mục **`Network > Endpoints`** trên Lens: Danh sách IP tự động tăng từ 3 lên 5 ngay tức thì mà bạn không cần sửa bất kỳ dòng nào trong `service.yaml`!
+* **Thử nghiệm Declarative**: Mở file `../02-deployment/deployment.yaml`, sửa `replicas: 3` thành `replicas: 5` rồi chạy `kubectl apply -f ../02-deployment/deployment.yaml`. Quay lại nhìn mục **`Network > Endpoints`** trên Lens: danh sách IP tự động tăng từ 3 lên 5 ngay tức thì mà bạn không cần sửa bất kỳ dòng nào trong `service.yaml`! *(Nhớ sửa `replicas` lại về `3` và apply lại nếu muốn tiết kiệm RAM).*
 
 ### Bước 4: Dùng một Pod tạm để gọi thử `http://backend-service` từ bên trong cụm
-Vì `ClusterIP` chỉ gọi được từ bên trong cụm, ta tạo tạm một container có công cụ `curl` chạy bên trong cụm để kiểm tra DNS nội bộ:
+Vì `ClusterIP` chỉ gọi được từ bên trong cụm, ta tạo tạm một container có công cụ `curl` chạy bên trong cụm để kiểm tra DNS nội bộ (tự xóa sau khi thoát nhờ cờ `--rm`):
 ```bash
 kubectl run curl-test --image=curlimages/curl --restart=Never -it --rm -- \
   curl -s http://backend-service
@@ -140,31 +140,20 @@ kubectl run curl-test --image=curlimages/curl --restart=Never -it --rm -- \
 * Nếu chạy lại lệnh trên 3-4 lần liên tiếp, bạn sẽ thấy **Server name thay đổi luân phiên** giữa các Pod khác nhau — đó chính là tính năng cân bằng tải (Load Balancing) tự động của Service!
 
 ### Bước 5: Thử nghiệm lỗi phổ biến nhất (Gõ sai Selector Label)
-Để nhớ sâu cơ chế ghép nối của `selector`, hãy thử tạo 1 Service bị gõ nhầm nhãn `app: wrong-name`:
-```bash
-kubectl apply -f - <<EOF
-apiVersion: v1
-kind: Service
-metadata:
-  name: backend-service
-spec:
-  type: ClusterIP
-  selector:
-    app: wrong-name
-  ports:
-    - port: 80
-      targetPort: 80
-EOF
-```
-Kiểm tra lại:
-```bash
-kubectl get endpoints backend-service
-```
+Để nhớ sâu cơ chế ghép nối của `selector`:
+1. Mở file [service.yaml](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/03-service/service.yaml), cố tình sửa dòng `app: backend-api` trong `spec.selector` thành `app: wrong-name` và lưu lại.
+2. Áp dụng cấu hình mới:
+   ```bash
+   kubectl apply -f service.yaml
+   kubectl get endpoints backend-service
+   ```
 * **Hiện tượng trên CLI & Lens**: Cột Endpoints hiển thị `<none>` (trống trơn trên Lens mục `Network > Endpoints`). Khi gặp lỗi mất kết nối trong dự án thực tế, kiểm tra `Endpoints` trống hay không là thao tác chẩn đoán đầu tiên.
 
 ### Bước 6: Khôi phục chuẩn và dọn dẹp
+1. Sửa lại `app: wrong-name` trong [service.yaml](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/03-service/service.yaml) về đúng `app: backend-api` và lưu file.
+2. Áp dụng lại và dọn dẹp khi học xong:
 ```bash
-# Áp dụng lại file service chuẩn để thấy Endpoints sáng xanh trở lại
+# Áp dụng lại file service chuẩn để thấy Endpoints có lại danh sách IP
 kubectl apply -f service.yaml
 
 # Dọn dẹp bài lab khi học xong

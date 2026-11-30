@@ -105,6 +105,12 @@ Tự động gọi API tạo mới 1 Pod thay thế ngay lập tức ---> Trở 
 ```
 
 ### 3.2. Cơ chế Cập nhật cuốn chiếu (Rolling Update) từ bản cũ sang bản mới
+
+**Ngữ cảnh thực tế của doanh nghiệp**:
+Hệ thống đang có 3 Pod chạy mã nguồn phiên bản `v1` phục vụ khách hàng mua sắm lúc 10 giờ sáng. Đội lập trình vừa hoàn thành tính năng mới (hoặc vá lỗi bảo mật) đóng gói thành Docker image `v2`, hoặc thay đổi cấu hình tài nguyên/biến môi trường trong phần `template:` của Pod.
+
+Doanh nghiệp cần đưa toàn bộ cấu hình mới này lên chạy **giữa ban ngày mà khách hàng không bị rớt mạng (0 giây downtime)**. Do đó, khi bạn sửa `template:` trong `deployment.yaml` và chạy `kubectl apply`, Kubernetes không xóa toàn bộ 3 Pod cũ cùng lúc, mà thay thế cuốn chiếu từng Pod một:
+
 ```text
 Bước 1 (Khởi đầu):    [ReplicaSet v1: 3 Pods]   |   [ReplicaSet v2: 0 Pod]
 Bước 2 (maxSurge=1):  [ReplicaSet v1: 3 Pods]   |   [ReplicaSet v2: Bật 1 Pod mới]
@@ -146,29 +152,41 @@ kubectl get pods -l app=backend-api -o wide
 ```
 * **Quan sát trên Lens (`Workloads > Pods`)**: Pod cũ biến mất, đồng thời một Pod hoàn toàn mới với hậu tố tên ngẫu nhiên khác đã xuất hiện và chuyển sang xanh `Running`. Tổng số Pod vẫn luôn giữ đúng là `3`.
 
-### Bước 4: Mở rộng quy mô lên 5 bản sao (Scaling)
-Giả sử lưu lượng truy cập tăng đột biến, chạy lệnh tăng lên 5 Pod:
-```bash
-kubectl scale deployment backend-api-deployment --replicas=5
-kubectl get pods -l app=backend-api -o wide
-```
+### Bước 4: Mở rộng quy mô lên 5 bản sao (Scaling - Chuẩn Declarative)
+
+Thực hiện theo đúng quy trình doanh nghiệp (sửa code -> `apply` để file YAML luôn khớp với hạ tầng thực tế):
+1. Mở file [deployment.yaml](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/02-deployment/deployment.yaml), sửa dòng `replicas: 3` thành `replicas: 5` và lưu file lại.
+2. Áp dụng trạng thái mong muốn mới:
+   ```bash
+   kubectl apply -f deployment.yaml
+   kubectl get pods -l app=backend-api -o wide
+   ```
 * **Quan sát trên Lens**: Vào `Workloads > Deployments`, cột **Pods** cập nhật thành `5/5`. Vào `Workloads > Pods`, thấy ngay 5 Pod chạy rải trên 2 Worker Nodes.
-*(Thao tác nhanh trên Lens: Bấm menu 3 chấm bên phải dòng Deployment -> chọn **Scale** -> kéo thanh trượt số lượng và bấm Apply).*
 
 ### Bước 5: Cập nhật phiên bản mới (Rolling Update) và Quay xe (Rollback)
-Đổi Docker Image của Deployment sang bản mới (`nginxdemos/hello:latest`):
-```bash
-kubectl set image deployment/backend-api-deployment backend-api=nginxdemos/hello:latest
-kubectl rollout status deployment/backend-api-deployment
-```
-* **Quan sát trên Lens (`Workloads > ReplicaSets`)**: Bạn sẽ nhìn thấy **2 ReplicaSet** cùng tồn tại: ReplicaSet mới có số Pod tăng lên `5/5`, còn ReplicaSet cũ giảm về `0/0` (nhưng không bị xóa).
 
-Bây giờ giả sử bản mới có lỗi, chạy lệnh khôi phục về phiên bản trước đó:
+1. Mở [deployment.yaml](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/02-deployment/deployment.yaml), sửa dòng `image: nginxdemos/hello:plain-text` thành `image: nginxdemos/hello:latest` và lưu lại.
+2. Áp dụng và theo dõi tiến trình nâng cấp không downtime:
+   ```bash
+   kubectl apply -f deployment.yaml
+   kubectl rollout status deployment/backend-api-deployment
+   ```
+* **Quan sát trên Lens (`Workloads > ReplicaSets`)**: Bạn sẽ nhìn thấy **2 ReplicaSet** cùng tồn tại: ReplicaSet mới có số Pod tăng lên `5/5`, còn ReplicaSet cũ giảm về `0/0` (nhưng vẫn được giữ lại làm bản dự phòng).
+
+Bây giờ giả sử bản mới có lỗi, xem lịch sử phát hành rồi khôi phục về phiên bản chuẩn ban đầu theo đúng quy trình Declarative:
 ```bash
+# Xem lịch sử các đợt rollout
 kubectl rollout history deployment/backend-api-deployment
-kubectl rollout undo deployment/backend-api-deployment
 ```
-* **Quan sát trên Lens (`Workloads > ReplicaSets`)**: ReplicaSet cũ lập tức được nâng số Pod lên lại `5`, còn ReplicaSet mới giảm về `0`.
+1. Sửa lại file [deployment.yaml](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/02-deployment/deployment.yaml) về cấu hình gốc (`replicas: 3` và `image: nginxdemos/hello:plain-text`), lưu file.
+2. Áp dụng lại:
+   ```bash
+   kubectl apply -f deployment.yaml
+   kubectl rollout status deployment/backend-api-deployment
+   ```
+* **Quan sát trên Lens (`Workloads > ReplicaSets`)**: ReplicaSet cũ lập tức được nâng số Pod lên lại `3`, còn ReplicaSet mới giảm về `0`.
+
+> **Ghi chú tham khảo (Lệnh Imperative xử lý khẩn cấp)**: Trong tình huống sự cố cần phản ứng tức thì lúc nửa đêm (chưa kịp sửa file YAML trên Git), kỹ sư có thể dùng `kubectl scale deployment backend-api-deployment --replicas=5`, `kubectl set image ...`, hoặc `kubectl rollout undo deployment/backend-api-deployment`. Tuy nhiên các lệnh này sẽ gây **Configuration Drift** (file YAML lệch với cụm thực tế), nên sau khi xử lý xong sự cố bắt buộc phải cập nhật lại file YAML trên Git cho khớp.
 
 ### Bước 6: Dọn dẹp (hoặc giữ lại để làm bước tiếp theo cho Module 03)
 Nếu muốn dọn sạch trước khi nghỉ:
