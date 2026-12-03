@@ -1,95 +1,118 @@
 # Kubernetes for Backend Engineers: From Junior to Solution Architect
 
-Kho tài liệu lý thuyết kết hợp phòng lab thực hành chuyên sâu về Kubernetes (K8s), được thiết kế dành riêng cho Backend Engineer hướng tới năng lực thiết kế và vận hành hệ thống ở cấp độ Solution Architect.
+A structured Kubernetes learning curriculum and hands-on laboratory repository designed for Backend Engineers transitioning from container fundamentals (Docker) to distributed system design and Solution Architecture on Kubernetes.
 
 ---
 
-## 1. Phương Pháp Học Tập: Lý Thuyết - Trực Quan Lens - Thực Hành Lab
+## 1. Scope and Engineering Principles
 
-Mỗi module trong chương trình được thiết kế đồng bộ theo chu trình 4 bước khép kín:
+This repository bridges the gap between application code and cluster infrastructure through four core principles:
 
-```text
-+--------------------------------------------------------------------------+
-| 1. Business Case & Pain Points                                           |
-|    Phân tích sự cố và bế tắc vận hành thực tế nếu thiếu tính năng         |
-+--------------------------------------------------------------------------+
-                                     │
-                                     ▼
-+--------------------------------------------------------------------------+
-| 2. Core Theory & Architecture                                            |
-|    Bản chất kỹ thuật của K8s, cơ chế Reconciliation Loop & Sơ đồ ASCII    |
-+--------------------------------------------------------------------------+
-                                     │
-                                     ▼
-+--------------------------------------------------------------------------+
-| 3. Visual Observability with Lens                                        |
-|    Quan sát trạng thái cụm trực quan bằng giao diện đồ họa Lens          |
-+--------------------------------------------------------------------------+
-                                     │
-                                     ▼
-+--------------------------------------------------------------------------+
-| 4. Hands-on Lab & SA Scenarios                                           |
-|    Tự gõ lệnh CLI, đối chiếu hiện tượng trên Lens và phân tích Trade-offs|
-+--------------------------------------------------------------------------+
-```
-
-1. **Business Case & Pain Points**: Không bắt đầu bằng lý thuyết khô khan. Đi từ bài toán thực tế của doanh nghiệp: downtime khi deploy, server crash lúc nửa đêm, cấu hình sai lệch, rò rỉ bộ nhớ, chi phí hạ tầng tăng vọt.
-2. **Core Theory & Architecture**: Đi sâu vào bản chất Kubernetes giải quyết bài toán đó như thế nào bằng mô hình khai báo (Declarative) và vòng lặp tự sửa lỗi (Reconciliation Loop).
-3. **Visual Observability with Lens**: Sử dụng công cụ **Lens (Kubernetes IDE)** để "nhìn tận mắt" cấu trúc cụm, trạng thái Pod, biểu đồ tài nguyên, logs và network routing mà không bị ngợp bởi các câu lệnh CLI phức tạp.
-4. **Hands-on Lab**: Tự tay thực thi từng bước trên terminal, quan sát phản ứng tức thì của cụm trên Lens, rèn luyện phản xạ khắc phục sự cố (troubleshooting).
+1. **Business-Case-First Pedagogy**: Every module begins with concrete production failure modes and operational pain points (deployment downtime, node crashes, dynamic Pod IPs, leaked credentials, cascading probe failures, ephemeral data loss, cloud Load Balancer cost explosion) before introducing Kubernetes abstractions.
+2. **Declarative-First Operations**: All cluster mutations follow enterprise GitOps practices — modifying YAML manifests directly and applying desired state via `kubectl apply -f <file>.yaml`. Imperative CLI overrides (`kubectl scale`, `kubectl set image`) are separated as emergency break-glass references with explicit configuration drift warnings.
+3. **Visual Observability with Lens IDE**: Each lab pairs `kubectl` CLI verification with real-time graphical inspection in **Lens** (Nodes, Workloads, Endpoints, ConfigMaps/Secrets, Resource Charts, Logs, Pod Shell, and Port-Forwarding).
+4. **Cloud-Native Backend Readiness**: Includes a 12-Factor Node.js/Express reference service (`02-app-source`) implementing decoupled Liveness/Readiness endpoints, `SIGTERM` graceful shutdown, non-root container execution, and PostgreSQL integration.
 
 ---
 
-## 2. Cấu Trúc Toàn Bộ Chương Trình (Curriculum Roadmap)
+## 2. Prerequisites and Local Environment
+
+To run the labs locally, prepare the following tools:
+
+* **Container Runtime & Local Kubernetes Cluster**: Docker Desktop with Kubernetes enabled (`kind` multi-node cluster recommended — 1 Control Plane + 2 Worker Nodes, or `kubeadm` single-node).
+* **Kubernetes CLI**: `kubectl` configured to target the local cluster context (`docker-desktop`).
+* **Visual Cluster IDE**: **Lens** (Kubernetes IDE) connected via `~/.kube/config` to observe cluster state visually.
+* **Testing Utilities**: `curl` (for HTTP verification) and optionally Node.js / Docker (if building `02-app-source` locally).
+
+Setup instructions and Lens configuration are documented in [01-local-cluster-setup/setup.md](./01-local-cluster-setup/setup.md).
+
+---
+
+## 3. Repository Structure
 
 ```text
 k8s-backend-lab/
-├── 00-architecture/              # Tư duy kiến trúc, Control Plane và Worker Nodes
+├── 00-architecture/              # Kubernetes mental model, Control Plane & Worker Nodes
 │   └── mental-model.md
-├── 01-local-cluster-setup/       # Cài đặt cụm K8s nội bộ và kết nối giao diện Lens
+├── 01-local-cluster-setup/       # Local cluster setup (Docker Desktop kind/kubeadm) & Lens
 │   └── setup.md
-├── 02-app-source/                # Mã nguồn Backend mẫu chuẩn 12-Factor (Node.js/Express)
+├── 02-app-source/                # 12-Factor reference backend (Node.js/Express + Dockerfile)
 │   ├── package.json
-│   ├── server.js                 # Probes, Graceful Shutdown, Metrics
-│   └── Dockerfile
-├── 03-k8s-fundamentals/          # Chuỗi 7 Module cốt lõi
-│   ├── 01-pod/                   # Module 1: Pod - Đơn vị tính toán nguyên tử
-│   ├── 02-deployment/            # Module 2: Deployment & ReplicaSet - Zero-Downtime Rollout
-│   ├── 03-service/               # Module 3: Service & Networking - Service Discovery
-│   ├── 04-configmap-secret/      # Module 4: ConfigMap & Secret - Quản lý cấu hình 12-Factor
-│   ├── 05-probes-and-resources/  # Module 5: Health Checks & Resource Management
-│   ├── 06-storage-database/      # Module 6: Persistent Volumes & Stateful Storage
-│   └── 07-ingress/               # Module 7: Ingress & API Gateway Routing
-└── 04-architect-handbook/        # Cẩm nang Solution Architect: Trinh sát hạ tầng 15 phút
+│   ├── server.js                 # /healthz, /ready, /api/info, /api/orders, SIGTERM handler
+│   └── Dockerfile                # Multi-stage build, non-root user, direct node entrypoint
+├── 03-k8s-fundamentals/          # Seven sequential core modules (YAML manifests + guides)
+│   ├── 01-pod/                   # Atomic compute unit, scheduling, logs, shell, port-forward
+│   ├── 02-deployment/            # ReplicaSets, self-healing, zero-downtime rolling updates
+│   ├── 03-service/               # ClusterIP, NodePort, LoadBalancer, Endpoints, CoreDNS
+│   ├── 04-configmap-secret/      # 12-Factor env injection, Base64 caveats, Downward API
+│   ├── 05-probes-and-resources/  # Liveness/Readiness probes, requests/limits, QoS, OOMKilled
+│   ├── 06-storage-database/      # PV, PVC, StorageClass, stateful PostgreSQL persistence
+│   └── 07-ingress/               # Layer 7 HTTP routing, Ingress Resource vs Controller
+└── 04-architect-handbook/        # Production reconnaissance & troubleshooting playbook
     └── backend-to-sa-guide.md
 ```
 
 ---
 
-## 3. Bản Đồ Tổng Quan Từng Module
+## 4. Curriculum Roadmap
 
-| Module | Tên Module | Bài Toán Doanh Nghiệp (Business Case) | Khái Niệm Cốt Lõi K8s | Điểm Quan Sát Trên Lens |
+### Module Overview Matrix
+
+| Module | Topic | Business Problem Addressed | Core Kubernetes Concepts | Visual Checkpoints in Lens |
 | :--- | :--- | :--- | :--- | :--- |
-| **00** | [Mental Model](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/00-architecture/mental-model.md) | Quản lý thủ công trên từng máy ảo dẫn đến lỗi cấu hình, không thể tự phục hồi khi server vật lý sập. | Control Plane (API Server, etcd, Scheduler, Controller), Worker Nodes (Kubelet, Kube-Proxy). | Cluster Overview, Nodes List, Cluster Events log. |
-| **01** | [Cluster Setup & Lens](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/01-local-cluster-setup/setup.md) | Chi phí thử nghiệm trên Cloud cao, cần môi trường nội bộ chuẩn xác để kiểm thử an toàn trước khi deploy. | Docker Desktop K8s / Kind, context switching qua `kubeconfig`. | Giao diện Lens: kết nối context, kiểm tra tình trạng kết nối node. |
-| **02** | [App Source Standard](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/02-app-source) | Container bị tắt đột ngột làm rớt kết nối khách hàng; K8s không biết khi nào app khởi động xong. | 12-Factor principles, `SIGTERM` Graceful Shutdown, HTTP endpoints cho Probes. | Lens Pod Shell & Pod Logs: quan sát luồng nhận tín hiệu thoát. |
-| **03.1** | [Pod Deep Dive](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/01-pod/README.md) | Nhiều tiến trình liên quan mật thiết (như app chính và bộ thu thập log) cần chia sẻ mạng và ổ đĩa mà không lộ ra ngoài. | Pod, Pause Container, Shared Network Namespace (`localhost`), Shared Volumes, Sidecar Pattern. | Workloads > Pods: trạng thái màu sắc, Container specifications, Port-forward button. |
-| **03.2** | [Deployment & Rollout](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/02-deployment/README.md) | Mỗi lần cập nhật code là hệ thống phải bảo trì gián đoạn (downtime); khi gặp lỗi nghiêm trọng không thể rollback tức thì. | Deployment, ReplicaSet, RollingUpdate Strategy (`maxSurge`, `maxUnavailable`), Rollback. | Workloads > Deployments & ReplicaSets: vòng tròn replica quay, lịch sử các phiên bản ReplicaSet. |
-| **03.3** | [Service & DNS](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/03-service/README.md) | Địa chỉ IP của Pod thay đổi liên tục khi scale hoặc restart, backend không biết IP nào của database để kết nối. | ClusterIP, NodePort, LoadBalancer, Endpoints/EndpointSlices, Kube-DNS nội bộ. | Network > Services & Endpoints: danh sách IP Pods gắn tự động vào Service. |
-| **03.4** | [ConfigMap & Secret](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/04-configmap-secret/README.md) | Hardcode mật khẩu DB vào image dẫn đến rò rỉ mã nguồn; thay đổi biến môi trường phải build lại toàn bộ image. | ConfigMap, Secret, Base64 encoding caveats, External Secrets Operator (AWS Secrets Manager, Vault). | Configuration > ConfigMaps & Secrets: xem key-value, mở biểu tượng con mắt để xem Secret đã giải mã. |
-| **03.5** | [Probes & Resources](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/05-probes-and-resources/README.md) | App bị treo luồng (deadlock) nhưng tiến trình không tắt khiến khách nhận timeout; một app rò rỉ RAM kéo sập toàn bộ máy chủ. | Liveness Probe, Readiness Probe, Startup Probe, `requests` vs `limits`, `OOMKilled` (Exit Code 137). | Workloads > Pods: cột Ready (0/1 vs 1/1), đồ thị tiêu thụ CPU/Memory real-time. |
-| **03.6** | [Storage & Database](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/06-storage-database/README.md) | Container bị xoá thì toàn bộ dữ liệu ghi trong ổ đĩa biến mất hoàn toàn (Ephemeral Storage). | PersistentVolume (PV), PersistentVolumeClaim (PVC), StorageClass, Access Modes. | Storage > PersistentVolumeClaims: trạng thái chuyển từ Pending sang Bound. |
-| **03.7** | [Ingress & API Gateway](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/03-k8s-fundamentals/07-ingress/README.md) | Cụm có 30 Microservices, nếu mỗi service dùng 1 Load Balancer Cloud sẽ tiêu tốn hàng nghìn USD mỗi tháng. | Ingress Resource, Ingress Controller (NGINX), Path-based & Host-based Routing, SSL Termination. | Network > Ingresses: danh sách domain, rule định tuyến đường dẫn và backend service tương ứng. |
-| **04** | [Architect Handbook](file:///Users/trantuanhiep/Documents/Code/k8s-backend-lab/04-architect-handbook/backend-to-sa-guide.md) | Khi gia nhập một dự án mới với hàng trăm microservices, mất nhiều ngày mà không nắm được bức tranh hạ tầng tổng thể. | Kỹ thuật trinh sát 15 phút (Namespaces, Workloads, Networking, Storage), Troubleshooting Decision Tree. | Toàn diện Lens: chuyển namespace, kiểm tra Event log tổng, tra soát trạng thái toàn cụm. |
+| **00** | [Mental Model](./00-architecture/mental-model.md) | Single-host Docker cannot self-heal or distribute workloads when a physical server fails. | Control Plane (`kube-apiserver`, `etcd`, `kube-scheduler`, `kube-controller-manager`), Worker Nodes (`kubelet`, `kube-proxy`), Reconciliation Loop. | Cluster Overview, Nodes List, Cluster Events. |
+| **01** | [Cluster Setup](./01-local-cluster-setup/setup.md) | Cloud clusters incur fixed costs and slow feedback loops during early experimentation. | Local multi-node `kind` vs single-node `kubeadm`, `kubeconfig` context management. | Navigator cluster connection, Node `Ready` status. |
+| **02** | [App Source](./02-app-source) | Abrupt container termination drops active requests; K8s lacks startup/readiness signals. | 12-Factor config, `SIGTERM` graceful shutdown, `/healthz` vs `/ready`, non-root `Dockerfile`. | Pod Logs & Pod Shell (`>_`). |
+| **03.1** | [Pod](./03-k8s-fundamentals/01-pod/README.md) | Tightly coupled processes need shared localhost networking and local volumes on the same host. | Pod abstraction, `apiVersion`/`kind`/`metadata`/`spec`, resource `requests` & `limits`. | Workloads > Pods (`default` namespace), Port-Forward button. |
+| **03.2** | [Deployment](./03-k8s-fundamentals/02-deployment/README.md) | Naked Pods do not recover when deleted/crashed; version upgrades cause service downtime. | `Deployment`, `ReplicaSet`, `RollingUpdate` (`maxSurge`, `maxUnavailable`), declarative rollback. | Workloads > Deployments & ReplicaSets replica transitions. |
+| **03.3** | [Service](./03-k8s-fundamentals/03-service/README.md) | Pod IPs change continuously on restart and scaling, breaking inter-service communication. | `ClusterIP`, `NodePort`, `LoadBalancer`, `selector`, `Endpoints`, internal CoreDNS. | Network > Services & Endpoints live IP mapping. |
+| **03.4** | [ConfigMap & Secret](./03-k8s-fundamentals/04-configmap-secret/README.md) | Hardcoding DB hosts/passwords into images leaks credentials and forces image rebuilds. | `ConfigMap`, `Secret`, Base64 encoding vs encryption, Downward API (`fieldRef`). | Configuration > ConfigMaps & Secrets (Eye icon decode). |
+| **03.5** | [Probes & Resources](./03-k8s-fundamentals/05-probes-and-resources/README.md) | Slow startups drop traffic; deadlocked processes stay alive; memory leaks crash entire nodes. | `livenessProbe`, `readinessProbe`, `startupProbe`, QoS classes, `OOMKilled` (Exit 137). | Workloads > Pods (`Ready 0/1` vs `1/1`, CPU/Memory graphs). |
+| **03.6** | [Storage & Database](./03-k8s-fundamentals/06-storage-database/README.md) | Container restarts wipe ephemeral filesystems, causing permanent database data loss. | `PersistentVolume` (PV), `PersistentVolumeClaim` (PVC), `StorageClass`, `ReadWriteOnce`. | Storage > PVCs (`Pending` to `Bound`), Volume mounts. |
+| **03.7** | [Ingress](./03-k8s-fundamentals/07-ingress/README.md) | Exposing 30 microservices via individual Cloud Load Balancers multiplies infrastructure cost. | `Ingress` rules, Ingress Controller (NGINX), path/host routing, TLS termination. | Network > Ingresses host/path-to-service mapping. |
+| **04** | [Architect Handbook](./04-architect-handbook/backend-to-sa-guide.md) | Onboarding onto unfamiliar production clusters requires rapid topology and health discovery. | 15-minute cluster reconnaissance workflow, failure decision tree, K8s-ready checklist. | Cross-namespace auditing, Cluster Events & HPA inspection. |
+
+### Sequential Learning Chain (`03-k8s-fundamentals`)
+
+Each module directly resolves the architectural limitation uncovered at the end of the preceding module:
+
+```text
+[ 01. Pod ] ──(Lacks self-healing)──> [ 02. Deployment ] ──(Dynamic Pod IPs)──> [ 03. Service ]
+                                                                                        │
+     ┌──────────────────────────────────────────────────────────────────────────────────┘
+     ▼
+[ 04. ConfigMap & Secret ] ──(Lacks health/resource guards)──> [ 05. Probes & Resources ]
+                                                                        │
+     ┌──────────────────────────────────────────────────────────────────┘
+     ▼
+[ 06. Storage & Database ] ──(Internal cluster access only)──> [ 07. Ingress ]
+```
 
 ---
 
-## 4. Quy Trình Vận Hành Từng Module Cùng Antigravity
+## 5. Execution Workflow and Conventions
 
-Chúng ta sẽ lần lượt đi sâu vào từng module:
-1. **Khảo sát tài liệu module**: Đọc và nắm vững Business Case, lý thuyết kỹ thuật và các điểm cần quan sát trên Lens.
-2. **Chuẩn bị cấu hình YAML & Mã nguồn**: Kiểm tra tính chính xác của các file manifest cấu hình.
-3. **Thực thi và đối chiếu trực quan**:
-   * Người học tự chạy các lệnh `kubectl` được hướng dẫn trong lab.
-   * Quan sát đồng thời sự thay đổi trực tiếp trên giao diện **Lens**.
-   * Trao đổi, thảo luận các câu hỏi kiến trúc và kịch bản thực tế phát sinh.
+### Four-Stage Lab Cycle
+
+```text
++-----------------------------------+     +-----------------------------------+
+| 1. Business Case & Spec           | --> | 2. YAML Manifest Walkthrough      |
+|    Pain points and K8s design     |     |    Line-by-line field semantics   |
++-----------------------------------+     +-----------------------------------+
+                                                            |
+                                                            v
++-----------------------------------+     +-----------------------------------+
+| 4. Architect Trade-offs           | <-- | 3. Declarative Apply & Lens Audit |
+|    Production patterns & pitfalls |     |    kubectl apply + UI inspection  |
++-----------------------------------+     +-----------------------------------+
+```
+
+### Command Separation Standard
+
+* **State-Changing Commands (Declarative-First)**: Modify the target `.yaml` manifest and reconcile cluster state using `kubectl apply -f <file>.yaml` (and clean up with `kubectl delete -f <file>.yaml`).
+* **Read-Only Observation Commands**: Inspect cluster state without mutation using `kubectl get`, `kubectl describe`, `kubectl logs`, and `kubectl rollout status` alongside **Lens**.
+
+### Documentation Conventions
+
+* **Pure ASCII Diagrams**: Architecture and execution flows use plain-text ASCII art inside fenced `text` blocks to guarantee consistent rendering across all Markdown viewers without Mermaid dependencies.
+* **Module Structure**: Every module in `03-k8s-fundamentals/` follows a uniform five-part structure: Business Context -> YAML Code Walkthrough -> Execution Flow -> Step-by-Step Lab & Lens Verification -> Architect Transition Questions.

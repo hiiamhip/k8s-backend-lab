@@ -1,0 +1,13 @@
+# Local agent instructions (kept local only)
+AGENTS.md
+
+# OS and editor artifacts
+.DS_Store
+.vscode/
+.idea/
+
+# Node.js dependencies and env files
+node_modules/
+.env
+.env.local
+*.log
