@@ -1,4 +1,4 @@
-# Kubernetes for Backend Engineers: From Junior to Solution Architect
+# Kubernetes for Backend Engineers: Architecture & Hands-On Lab
 
 A structured Kubernetes learning curriculum and hands-on laboratory repository designed for Backend Engineers transitioning from container fundamentals (Docker) to distributed system design and Solution Architecture on Kubernetes.
 

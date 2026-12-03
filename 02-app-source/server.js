@@ -102,7 +102,7 @@ app.get('/api/cpu-stress', (req, res) => {
 
 // ==========================================
 // 4. KHỞI ĐỘNG SERVER & XỬ LÝ GRACEFUL SHUTDOWN
-// ĐÂY LÀ ĐIỀU BIẾN BẠN TỪ JUNIOR THÀNH PRO!
+// Đảm bảo đóng kết nối an toàn trước khi Pod kết thúc
 // ==========================================
 const server = app.listen(PORT, () => {
   console.log(`[INFO] Server running on port ${PORT} | Pod: ${POD_NAME} | Node: ${NODE_NAME}`);
